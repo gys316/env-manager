@@ -1,6 +1,6 @@
 import { readFile, rename, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { Vault } from './bitwarden.js';
+import type { Attachment, Vault } from './bitwarden.js';
 import type { Config } from './config.js';
 import { fileFormat } from './detect.js';
 import { EnvsyncError } from './errors.js';
@@ -21,10 +21,40 @@ export interface Backend {
 export const noteName = (repo: string, filePath: string): string => `envsync:${repo}:${filePath}`;
 export const keyNoteName = (repo: string): string => `envsync:${repo}:age-key`;
 
+/** 노트 본문에 직접 넣는 한도. 넘으면 같은 항목의 첨부파일에 저장한다. */
 const MAX_NOTE_BYTES = 7000;
+
+/** 노트 본문이 이 접두어로 시작하면 내용이 아니라 첨부를 가리키는 포인터다. */
+export const ATTACHMENT_PREFIX = 'envsync:attachment ';
+
+/** id가 null이면 "올리는 중"(첨부를 붙이기 전에 만든 항목): 원격에 없는 것으로 본다. */
+type Pointer = { v: 1; id: string | null; sha256: string; size: number };
+
+function parsePointer(notes: string): Pointer | undefined {
+  if (!notes.startsWith(ATTACHMENT_PREFIX)) return undefined;
+  try {
+    const p = JSON.parse(notes.slice(ATTACHMENT_PREFIX.length)) as Partial<Pointer>;
+    if (p.v === 1 && (p.id === null || typeof p.id === 'string') && typeof p.sha256 === 'string' && typeof p.size === 'number') {
+      return { v: 1, id: p.id, sha256: p.sha256, size: p.size };
+    }
+  } catch {
+    // 아래에서 오류
+  }
+  throw new EnvsyncError('BW_ERROR', 'Bitwarden 항목의 첨부 포인터를 해석할 수 없습니다.', '로컬 파일이 맞으면 envsync push --force 로 다시 올리세요.');
+}
+
+const pointerText = (p: Pointer): string => ATTACHMENT_PREFIX + JSON.stringify(p);
+
+/**
+ * 첨부로 저장한 파일의 원격 버전은 첨부 id다. 첨부를 올리거나 지워도 항목의 revisionDate가 바뀌므로
+ * (옛 첨부 정리, 실패한 업로드 되돌리기) revisionDate를 쓰면 내용이 같은데도 충돌로 보인다.
+ * 첨부 id는 올릴 때마다 새로 생기므로 내용이 바뀌면 반드시 바뀐다.
+ */
+const attachmentVersion = (id: string): string => `attachment:${id}`;
 
 export class VaultBackend implements Backend {
   constructor(
+    private readonly root: string,
     private readonly vault: Vault,
     private readonly config: Config,
   ) {}
@@ -32,16 +62,33 @@ export class VaultBackend implements Backend {
   async read(p: string): Promise<Remote | null> {
     const note = await this.vault.findNote(noteName(this.config.repo, p));
     if (!note) return null;
-    return { content: Buffer.from(note.notes, 'utf8'), version: note.revisionDate };
+    const ptr = parsePointer(note.notes);
+    if (!ptr) return { content: Buffer.from(note.notes, 'utf8'), version: note.revisionDate };
+    if (ptr.id === null) return null;
+    if (!note.attachments?.some((a) => a.id === ptr.id)) {
+      throw new EnvsyncError('BW_ERROR', `${p}: Bitwarden 항목에 내용이 담긴 첨부파일이 없습니다.`, '로컬 파일이 맞으면 envsync push --force 로 다시 올리세요.');
+    }
+    const content = await this.vault.getAttachment(note.id, ptr.id);
+    if (sha256(content) !== ptr.sha256) {
+      throw new EnvsyncError('BW_ERROR', `${p}: 내려받은 첨부파일이 기록된 해시와 다릅니다.`, '로컬 파일이 맞으면 envsync push --force 로 다시 올리세요.');
+    }
+    return { content, version: attachmentVersion(ptr.id) };
   }
 
   async version(p: string): Promise<string | null> {
     const note = await this.vault.findNote(noteName(this.config.repo, p));
-    return note ? note.revisionDate : null;
+    if (!note) return null;
+    const ptr = parsePointer(note.notes);
+    if (!ptr) return note.revisionDate;
+    return ptr.id === null ? null : attachmentVersion(ptr.id);
   }
 
-  async write(p: string, content: Buffer): Promise<{ version: string }> {
-    // 노트는 문자열로만 저장되므로 UTF-8로 그대로 되돌릴 수 없는 내용(UTF-16, 바이너리)은 깨진다.
+  /**
+   * 전제(SopsBackend.write와 같음): 큰 파일은 작업 트리의 평문 파일(<root>/<path>)을 bw에 그대로 넘기므로
+   * content는 디스크의 그 파일 내용과 같아야 한다. 평문 사본은 만들지 않는다.
+   */
+  async write(p: string, content: Buffer): Promise<WriteResult> {
+    // 노트와 diff는 문자열로 다루므로 UTF-8로 그대로 되돌릴 수 없는 내용(UTF-16, 바이너리)은 받지 않는다.
     if (content.includes(0) || !Buffer.from(content.toString('utf8'), 'utf8').equals(content)) {
       throw new EnvsyncError(
         'UNSUPPORTED_FILE',
@@ -49,15 +96,73 @@ export class VaultBackend implements Backend {
         '파일을 UTF-8로 다시 저장하거나(PowerShell 5.1의 > 리디렉션은 UTF-16으로 저장합니다), envsync init --encrypt 로 sops 모드를 사용하세요.',
       );
     }
-    if (content.length > MAX_NOTE_BYTES) {
-      throw new EnvsyncError(
-        'NOTE_TOO_LARGE',
-        `${p}: 파일이 ${MAX_NOTE_BYTES}바이트를 넘어 Bitwarden 노트에 저장할 수 없습니다.`,
-        'envsync init --encrypt 로 sops 모드를 사용하세요.',
-      );
+    const name = noteName(this.config.repo, p);
+    const text = content.toString('utf8');
+    if (content.length <= MAX_NOTE_BYTES && !text.startsWith(ATTACHMENT_PREFIX)) {
+      const note = await this.vault.upsertNote(name, text);
+      const stale = note.attachments ?? [];
+      if (stale.length === 0) return { version: note.revisionDate };
+      // 첨부를 지우면 revisionDate가 다시 바뀌므로 정리한 뒤의 값을 버전으로 쓴다.
+      const failed = await this.removeAttachments(note.id, stale, null);
+      const after = await this.vault.findNote(name);
+      return this.result(p, after?.revisionDate ?? note.revisionDate, failed);
     }
-    const note = await this.vault.upsertNote(noteName(this.config.repo, p), content.toString('utf8'));
-    return { version: note.revisionDate };
+    return this.writeAttachment(p, name, content);
+  }
+
+  private async writeAttachment(p: string, name: string, content: Buffer): Promise<WriteResult> {
+    const hash = sha256(content);
+    const plainPath = path.join(this.root, ...p.split('/'));
+    if (!(await readFile(plainPath)).equals(content)) {
+      throw new EnvsyncError('USAGE', `${p}: 올리는 도중 파일이 바뀌었습니다.`, '다시 push하세요.');
+    }
+
+    // (1) 첨부를 붙일 항목. 새 항목은 "올리는 중" 포인터로 만든다(중간에 실패해도 빈 내용으로 읽히지 않게).
+    const item =
+      (await this.vault.findNote(name)) ??
+      (await this.vault.upsertNote(name, pointerText({ v: 1, id: null, sha256: hash, size: content.length })));
+    const before = new Set((item.attachments ?? []).map((a) => a.id));
+
+    // (2) 새 첨부를 올리고 (3) 내려받아 확인한다. 포인터를 바꾸기 전이라 실패해도 원격은 이전 내용 그대로다.
+    const added = (await this.vault.addAttachment(item.id, plainPath)).attachments?.filter((a) => !before.has(a.id)) ?? [];
+    if (added.length !== 1) {
+      throw new EnvsyncError('BW_ERROR', `${p}: 올린 첨부파일을 Bitwarden 항목에서 찾을 수 없습니다.`);
+    }
+    const attachmentId = added[0].id;
+    const back = await this.vault.getAttachment(item.id, attachmentId);
+    if (!back.equals(content)) {
+      await this.vault.deleteAttachment(item.id, attachmentId).catch(() => {});
+      throw new EnvsyncError('BW_ERROR', `${p}: 올린 첨부파일이 원본과 일치하지 않습니다.`);
+    }
+
+    // (4) 포인터를 새 첨부로 바꾼다. (5) 옛 첨부를 지운다.
+    const note = await this.vault.upsertNote(name, pointerText({ v: 1, id: attachmentId, sha256: hash, size: content.length }));
+    const failed = await this.removeAttachments(note.id, note.attachments ?? [], attachmentId);
+    return this.result(p, attachmentVersion(attachmentId), failed);
+  }
+
+  /** 옛 첨부를 지우지 못했어도 내용은 이미 맞으므로 경고로만 알린다. */
+  private result(p: string, version: string, failedDeletes: number): WriteResult {
+    if (failedDeletes === 0) return { version };
+    return {
+      version,
+      warning: `${p}: Bitwarden 항목의 이전 첨부파일 ${failedDeletes}개를 지우지 못했습니다. 내용은 정상이며, 다음에 이 파일을 push할 때 다시 지웁니다.`,
+    };
+  }
+
+  /** keep 말고 모든 첨부를 지우고, 지우지 못한 개수를 돌려준다. */
+  private async removeAttachments(itemId: string, attachments: Attachment[], keep: string | null): Promise<number> {
+    let failed = 0;
+    for (const a of attachments) {
+      if (a.id === keep) continue;
+      try {
+        await this.vault.deleteAttachment(itemId, a.id);
+      } catch (e) {
+        if (!(e instanceof EnvsyncError)) throw e;
+        failed++;
+      }
+    }
+    return failed;
   }
 }
 

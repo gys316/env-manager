@@ -163,3 +163,37 @@ test('invalid JSON output gives BW_ERROR without echoing output', async () => {
   expect(err.code).toBe('BW_ERROR');
   expect(err.message).not.toContain('SECRET');
 });
+
+test('attachments: create from a file path, download via --raw stdout, delete', async () => {
+  const item = '{"id":"I1","name":"n1","notes":"p","revisionDate":"r2","attachments":[{"id":"A1","fileName":".env","size":"7001"}]}';
+  const r = recordingRunner([{ stdout: item }, { stdout: 'A=1\n' }, { stdout: '' }]);
+  const bw = new BwCli(r.run, exe, 'T');
+  expect(await bw.addAttachment('I1', '/repo/.env')).toEqual({
+    id: 'I1',
+    name: 'n1',
+    notes: 'p',
+    revisionDate: 'r2',
+    attachments: [{ id: 'A1', fileName: '.env', size: 7001 }],
+  });
+  expect(r.calls[0].args).toEqual(['create', 'attachment', '--file', '/repo/.env', '--itemid', 'I1']);
+  expect(r.calls[0].input).toBeUndefined();
+  expect((await bw.getAttachment('I1', 'A1')).toString()).toBe('A=1\n');
+  expect(r.calls[1].args).toEqual(['get', 'attachment', 'A1', '--itemid', 'I1', '--raw']);
+  await bw.deleteAttachment('I1', 'A1');
+  expect(r.calls[2].args).toEqual(['delete', 'attachment', 'A1', '--itemid', 'I1']);
+});
+
+test('findNote returns attachments when bw lists them', async () => {
+  const r = recordingRunner([
+    { stdout: '[{"id":"F1","name":"envsync"}]' },
+    { stdout: '[{"id":"1","type":2,"name":"n1","notes":"x","revisionDate":"r","attachments":[{"id":"A1","fileName":".env","size":"9"}]}]' },
+  ]);
+  expect((await new BwCli(r.run, exe, 'T').findNote('n1'))?.attachments).toEqual([{ id: 'A1', fileName: '.env', size: 9 }]);
+});
+
+test('premium error maps to PREMIUM_REQUIRED with a sops hint', async () => {
+  const r = recordingRunner([{ code: 1, stderr: 'Premium status is required to use this feature.' }]);
+  const err = await new BwCli(r.run, exe, 'T').addAttachment('I1', '/repo/.env').catch((e) => e);
+  expect(err).toMatchObject({ code: 'PREMIUM_REQUIRED' });
+  expect(String(err.hint)).toContain('--encrypt');
+});

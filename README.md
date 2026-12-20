@@ -110,9 +110,9 @@ envsync pull
 | | vault (기본) | sops (`--encrypt`) |
 |---|---|---|
 | 레포에 남는 것 | `.envsync.config`만 | `.envsync.config` + `<파일>.enc` (암호문) |
-| 값이 저장되는 곳 | Bitwarden 보안 노트 | `.enc` 파일 (개인키는 Bitwarden) |
+| 값이 저장되는 곳 | Bitwarden 보안 노트 (7000바이트 초과는 그 항목의 첨부파일) | `.enc` 파일 (개인키는 Bitwarden) |
 | 변경 이력 | 없음 (Bitwarden 항목 이력에만 의존) | git 이력에 남음 (키 이름 단위로 diff) |
-| 크기 제한 | 파일당 7000바이트(UTF-8) | 사실상 없음 |
+| 크기 제한 | 7000바이트(UTF-8)까지는 노트, 넘으면 첨부파일(Bitwarden 프리미엄 필요, 최대 500MB) | 사실상 없음 |
 | 필요한 프로그램 | `bw` | `bw` + `sops` 3.9 이상 |
 
 SOPS 모드 참고:
@@ -158,12 +158,13 @@ envsync [전역 옵션] <명령>
 | 6 | `PULL_SKIPPED` | 로컬에서 고친(또는 동기화 기록이 없는) 파일이 원격과 달라 pull에서 건너뜀 |
 | 7 | `MISSING_DEPENDENCY` | `bw`/`sops`가 없거나 sops 버전이 3.9 미만 |
 | 8 | `CONFIRMATION_REQUIRED` | 비대화형인데 `--yes` 없이 확인이 필요한 작업 |
-| 9 | `NOTE_TOO_LARGE` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 |
+| 9 | `PREMIUM_REQUIRED` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 (`NOTE_TOO_LARGE`는 이전 버전에서만 나옴) |
 
 ## Bitwarden 저장 구조
 
 - 폴더 `envsync` 아래에 보안 노트(Secure Note)로 저장합니다.
 - 항목 이름: `envsync:<owner>/<repo>:<파일경로>` (예: `envsync:me/app:backend/.env`).
+- 7000바이트(UTF-8)를 넘는 파일은 같은 항목의 첨부파일로 올리고, 노트 본문에는 `envsync:attachment {"v":1,"id":…,"sha256":…,"size":…}` 한 줄(첨부 id와 내용 해시)만 둡니다. 내려받을 때 해시를 확인합니다. 파일이 다시 작아지면 노트 본문으로 돌아가고 첨부는 지웁니다.
 - SOPS 모드의 개인키 항목: `envsync:<owner>/<repo>:age-key`.
 - 이름이 완전히 일치하는 항목을 찾으며, 같은 이름이 둘 이상이면 `DUPLICATE_ITEM`으로 멈춥니다.
 - 동기화 상태(해시와 원격 버전만, 값은 없음)는 `<git-dir>/envsync/state.json`에 저장합니다.
@@ -180,8 +181,8 @@ $env:BW_SESSION = (bw unlock --raw)
 export BW_SESSION=$(bw unlock --raw)
 ```
 
-**`NOTE_TOO_LARGE`**
-vault 모드는 파일당 7000바이트까지입니다. `envsync init --encrypt`로 SOPS 모드를 쓰세요. 이미 초기화한 레포는 `.envsync.config`를 지우고 다시 `init --encrypt` 하세요.
+**`PREMIUM_REQUIRED`** (이전 버전의 `NOTE_TOO_LARGE`)
+vault 모드는 7000바이트를 넘는 파일을 Bitwarden 첨부파일로 저장하는데, 개인 보관함의 첨부파일은 프리미엄 전용입니다. 프리미엄이 없으면 `envsync init --encrypt`로 SOPS 모드를 쓰세요. 이미 초기화한 레포는 `.envsync.config`를 지우고 다시 `init --encrypt` 하세요. 오래된 계정은 `bw`가 "You must update your encryption key"로 실패할 수 있습니다(`BW_ERROR`). 웹 보관함에서 암호화 키를 업데이트한 뒤 다시 시도하세요.
 
 **`CONFLICT`**
 마지막 동기화 이후 원격이 바뀌었거나, 동기화 기록 없이 내용이 다릅니다. 먼저 `envsync pull`로 최신을 받아 확인한 뒤 다시 push하세요. 로컬이 맞다고 확신할 때만 `envsync push --force`를 쓰세요.

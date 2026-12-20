@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { EnvsyncError } from '../src/errors.js';
 import type { Sops, SopsFormat } from '../src/sops.js';
 import type { Runner } from '../src/exec.js';
-import type { Note, Vault, VaultStatus } from '../src/bitwarden.js';
+import type { Attachment, Note, Vault, VaultStatus } from '../src/bitwarden.js';
 import type { Io } from '../src/io.js';
 
 export type RecordedCall = { command: string; args: string[]; input?: string | Buffer; env?: Record<string, string> };
@@ -27,6 +27,14 @@ export class FakeVault implements Vault {
   state: VaultStatus;
   password?: string;
   notes = new Map<string, Note>();
+  /** 첨부 내용: 첨부 id → 바이트. */
+  blobs = new Map<string, Buffer>();
+  /** true면 실제 bw의 프리미엄 없는 계정처럼 첨부를 거부한다. */
+  noPremium = false;
+  /** getAttachment가 돌려줄 내용을 바꿔 손상을 흉내 낸다. */
+  corrupt?: (b: Buffer) => Buffer;
+  failDelete = false;
+  calls: string[] = [];
   private seq = 0;
   private ids = 0;
 
@@ -59,9 +67,46 @@ export class FakeVault implements Vault {
       name,
       notes: content,
       revisionDate: `rev-${++this.seq}`,
+      attachments: existing?.attachments ?? [],
     };
     this.notes.set(name, note);
     return note;
+  }
+
+  private byId(itemId: string): Note {
+    for (const n of this.notes.values()) if (n.id === itemId) return n;
+    throw new EnvsyncError('BW_ERROR', 'not found');
+  }
+
+  async addAttachment(itemId: string, filePath: string): Promise<Note> {
+    this.calls.push('addAttachment');
+    if (this.noPremium) {
+      throw new EnvsyncError('PREMIUM_REQUIRED', 'Bitwarden 첨부파일을 쓰려면 프리미엄(또는 조직) 계정이 필요합니다.');
+    }
+    const note = this.byId(itemId);
+    const data = await readFile(filePath);
+    const a: Attachment = { id: `att-${++this.ids}`, fileName: filePath.split(/[\\/]/).pop() as string, size: data.length };
+    this.blobs.set(a.id, data);
+    note.attachments = [...(note.attachments ?? []), a];
+    note.revisionDate = `rev-${++this.seq}`;
+    return { ...note };
+  }
+
+  async getAttachment(itemId: string, attachmentId: string): Promise<Buffer> {
+    this.calls.push('getAttachment');
+    const note = this.byId(itemId);
+    const data = this.blobs.get(attachmentId);
+    if (!data || !note.attachments?.some((a) => a.id === attachmentId)) throw new EnvsyncError('BW_ERROR', 'not found');
+    return this.corrupt ? this.corrupt(data) : data;
+  }
+
+  async deleteAttachment(itemId: string, attachmentId: string): Promise<void> {
+    this.calls.push('deleteAttachment');
+    if (this.failDelete) throw new EnvsyncError('BW_ERROR', 'bw delete attachment 실행에 실패했습니다.');
+    const note = this.byId(itemId);
+    note.attachments = (note.attachments ?? []).filter((a) => a.id !== attachmentId);
+    this.blobs.delete(attachmentId);
+    note.revisionDate = `rev-${++this.seq}`;
   }
 }
 

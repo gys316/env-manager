@@ -1,6 +1,7 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { pull } from '../../src/commands/pull.js';
 import { push } from '../../src/commands/push.js';
 import { status } from '../../src/commands/status.js';
 import { FakeVault } from '../fakes.js';
@@ -37,4 +38,39 @@ test('status does not write state file', async () => {
   await status(a.ctx);
   const { existsSync } = await import('node:fs');
   expect(existsSync(join(a.root, '.git', 'envsync', 'state.json'))).toBe(false);
+});
+
+test('large files round-trip through attachments: push, status, pull on another PC, shrink', async () => {
+  const big = 'A=' + 'x'.repeat(8000) + '\n';
+  const a = await makeCtx({ files: ['.env'], local: { '.env': big } });
+  await push(a.ctx, { yes: true, force: false });
+  expect(await st(a)).toBe('synced');
+
+  const b = await makeCtx({ files: ['.env'], local: {}, vault: a.vault });
+  await pull(b.ctx, { force: false });
+  expect(await readFile(join(b.root, '.env'), 'utf8')).toBe(big);
+  expect(await st(b)).toBe('synced');
+
+  const bigger = big + 'B=' + 'y'.repeat(100) + '\n';
+  await writeFile(join(b.root, '.env'), bigger);
+  await push(b.ctx, { yes: true, force: false });
+  expect(await st(a)).toBe('remote-changed');
+  await pull(a.ctx, { force: false });
+  expect(await readFile(join(a.root, '.env'), 'utf8')).toBe(bigger);
+
+  await writeFile(join(a.root, '.env'), 'A=1\n');
+  await push(a.ctx, { yes: true, force: false });
+  expect(await st(a)).toBe('synced');
+  expect(await st(b)).toBe('remote-changed');
+  expect(a.vault.blobs.size).toBe(0);
+});
+
+test('push --force repairs a remote whose attachment is gone', async () => {
+  const big = 'A=' + 'x'.repeat(8000) + '\n';
+  const a = await makeCtx({ files: ['.env'], local: { '.env': big } });
+  await push(a.ctx, { yes: true, force: false });
+  a.vault.notes.get(N)!.attachments = [];
+  await expect(push(a.ctx, { yes: true, force: false })).rejects.toMatchObject({ code: 'BW_ERROR' });
+  await push(a.ctx, { yes: true, force: true });
+  expect(await st(a)).toBe('synced');
 });

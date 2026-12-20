@@ -86,7 +86,7 @@ export async function createContext(deps: Deps, cwd: string, opts: { sync: boole
     await sops.checkVersion();
     backend = new SopsBackend(root, vault, sops, config, (c) => saveConfig(root, c));
   } else {
-    backend = new VaultBackend(vault, config);
+    backend = new VaultBackend(root, vault, config);
   }
   const state = await SyncState.load(await gitDir(runner, root));
   return { root, config, backend, state, io, runner };

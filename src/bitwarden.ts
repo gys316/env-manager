@@ -2,7 +2,9 @@ import { EnvsyncError } from './errors.js';
 import type { Executable, Runner, RunResult } from './exec.js';
 
 export type VaultStatus = 'unauthenticated' | 'locked' | 'unlocked';
-export type Note = { id: string; name: string; notes: string; revisionDate: string };
+export type Attachment = { id: string; fileName: string; size: number };
+/** attachments는 bw가 첨부 목록을 돌려줄 때만 채운다(없으면 undefined). */
+export type Note = { id: string; name: string; notes: string; revisionDate: string; attachments?: Attachment[] };
 
 export interface Vault {
   status(): Promise<VaultStatus>;
@@ -10,10 +12,32 @@ export interface Vault {
   sync(): Promise<void>;
   findNote(name: string): Promise<Note | null>;
   upsertNote(name: string, content: string): Promise<Note>;
+  /** 디스크의 파일을 항목에 첨부한다. 첨부 목록이 담긴 항목을 돌려준다. */
+  addAttachment(itemId: string, filePath: string): Promise<Note>;
+  getAttachment(itemId: string, attachmentId: string): Promise<Buffer>;
+  deleteAttachment(itemId: string, attachmentId: string): Promise<void>;
 }
 
 const FOLDER_NAME = 'envsync';
 const MISSING_HINT = 'winget install Bitwarden.CLI 또는 npm i -g @bitwarden/cli';
+
+type RawItem = {
+  id: string;
+  name: string;
+  notes?: string | null;
+  revisionDate: string;
+  type?: number;
+  attachments?: Array<{ id: string; fileName?: string | null; size?: string | number | null }> | null;
+};
+
+/** 실제 bw는 빈 노트에 notes: null을, 첨부 크기는 문자열로 돌려준다. */
+function toNote(i: RawItem): Note {
+  const note: Note = { id: i.id, name: i.name, notes: i.notes ?? '', revisionDate: i.revisionDate };
+  if (Array.isArray(i.attachments)) {
+    note.attachments = i.attachments.map((a) => ({ id: a.id, fileName: a.fileName ?? '', size: Number(a.size ?? 0) }));
+  }
+  return note;
+}
 
 const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 
@@ -37,6 +61,13 @@ export class BwCli implements Vault {
     const err = r.stderr.toLowerCase();
     if (err.includes('not logged in')) throw new EnvsyncError('NOT_LOGGED_IN', 'Bitwarden에 로그인되어 있지 않습니다.', 'bw login');
     if (err.includes('locked')) throw new EnvsyncError('VAULT_LOCKED', 'Bitwarden 보관함이 잠겨 있습니다.');
+    if (err.includes('premium')) {
+      throw new EnvsyncError(
+        'PREMIUM_REQUIRED',
+        'Bitwarden 첨부파일을 쓰려면 프리미엄(또는 조직) 계정이 필요합니다.',
+        '7000바이트를 넘는 파일은 첨부로 저장합니다. 프리미엄이 없으면 envsync init --encrypt 로 sops 모드를 사용하세요.',
+      );
+    }
     throw new EnvsyncError('BW_ERROR', `bw ${args.slice(0, 2).join(' ')} 실행에 실패했습니다.`);
   }
 
@@ -90,7 +121,7 @@ export class BwCli implements Vault {
   async findNote(name: string): Promise<Note | null> {
     const folderId = await this.lookupFolder(false);
     if (!folderId) return null;
-    const items = this.parse<Array<Note & { type?: number }>>(
+    const items = this.parse<RawItem[]>(
       await this.bw(['list', 'items', '--folderid', folderId, '--search', name]),
     );
     const hits = items.filter((i) => i.name === name && i.type === 2);
@@ -98,17 +129,15 @@ export class BwCli implements Vault {
     if (hits.length > 1) {
       throw new EnvsyncError('DUPLICATE_ITEM', `같은 이름의 항목이 ${hits.length}개 있습니다: ${name}`, 'Bitwarden에서 중복 항목을 정리하세요.');
     }
-    const h = hits[0];
-    // 실제 bw는 빈 노트에 notes: null을 돌려준다.
-    return { id: h.id, name: h.name, notes: h.notes ?? '', revisionDate: h.revisionDate };
+    return toNote(hits[0]);
   }
 
   async upsertNote(name: string, content: string): Promise<Note> {
     const folderId = (await this.lookupFolder(true)) as string;
     const existing = await this.findNote(name);
-    let result: Note;
+    let result: RawItem;
     if (!existing) {
-      result = this.parse<Note>(
+      result = this.parse<RawItem>(
         await this.bw(['create', 'item'], {
           input: b64({ type: 2, name, notes: content, folderId, secureNote: { type: 0 } }),
         }),
@@ -116,8 +145,22 @@ export class BwCli implements Vault {
     } else {
       const item = this.parse<Record<string, unknown>>(await this.bw(['get', 'item', existing.id]));
       item.notes = content;
-      result = this.parse<Note>(await this.bw(['edit', 'item', existing.id], { input: b64(item) }));
+      result = this.parse<RawItem>(await this.bw(['edit', 'item', existing.id], { input: b64(item) }));
     }
-    return { id: result.id, name: result.name, notes: result.notes ?? '', revisionDate: result.revisionDate };
+    return toNote(result);
+  }
+
+  /** bw는 첨부를 디스크 경로로만 받는다(stdin 불가). 첨부 이름은 파일 이름이 된다. */
+  async addAttachment(itemId: string, filePath: string): Promise<Note> {
+    return toNote(this.parse<RawItem>(await this.bw(['create', 'attachment', '--file', filePath, '--itemid', itemId])));
+  }
+
+  /** --output 없이 --raw면 bw가 복호화한 바이트를 stdout으로 쓴다. 평문 파일을 만들지 않는다. */
+  async getAttachment(itemId: string, attachmentId: string): Promise<Buffer> {
+    return (await this.bw(['get', 'attachment', attachmentId, '--itemid', itemId, '--raw'])).stdout;
+  }
+
+  async deleteAttachment(itemId: string, attachmentId: string): Promise<void> {
+    await this.bw(['delete', 'attachment', attachmentId, '--itemid', itemId]);
   }
 }

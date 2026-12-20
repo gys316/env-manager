@@ -23,13 +23,24 @@ export async function push(ctx: Context, opts: { yes: boolean; force: boolean })
   const locals = new Map<string, Buffer>();
   const candidates: FileResult[] = [];
 
+  /** --force면 손상된 원격(첨부 없음, 해시 불일치 등 BW_ERROR)도 덮어쓸 수 있도록 없는 것으로 본다. */
+  const readRemote = async (p: string, force: boolean) => {
+    try {
+      return await backend.read(p);
+    } catch (e) {
+      if (!force || !(e instanceof EnvsyncError) || e.code !== 'BW_ERROR') throw e;
+      io.warn(`${p}: 원격 내용을 읽지 못해(${e.message}) 로컬 내용으로 덮어씁니다.`);
+      return null;
+    }
+  };
+
   for (const path of config.files) {
     const local = await readLocal(localPath(ctx.root, path));
     if (!local) {
       results.push({ path, status: 'local-missing' });
       continue;
     }
-    const remote = await backend.read(path);
+    const remote = await readRemote(path, opts.force);
     const rec = state.get(path);
     if (remote && !opts.force) {
       if (rec && remote.version !== rec.remoteVersion) {

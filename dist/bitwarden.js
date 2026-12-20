@@ -1,6 +1,14 @@
 import { EnvsyncError } from './errors.js';
 const FOLDER_NAME = 'envsync';
 const MISSING_HINT = 'winget install Bitwarden.CLI 또는 npm i -g @bitwarden/cli';
+/** 실제 bw는 빈 노트에 notes: null을, 첨부 크기는 문자열로 돌려준다. */
+function toNote(i) {
+    const note = { id: i.id, name: i.name, notes: i.notes ?? '', revisionDate: i.revisionDate };
+    if (Array.isArray(i.attachments)) {
+        note.attachments = i.attachments.map((a) => ({ id: a.id, fileName: a.fileName ?? '', size: Number(a.size ?? 0) }));
+    }
+    return note;
+}
 const b64 = (value) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 export class BwCli {
     runner;
@@ -29,6 +37,9 @@ export class BwCli {
             throw new EnvsyncError('NOT_LOGGED_IN', 'Bitwarden에 로그인되어 있지 않습니다.', 'bw login');
         if (err.includes('locked'))
             throw new EnvsyncError('VAULT_LOCKED', 'Bitwarden 보관함이 잠겨 있습니다.');
+        if (err.includes('premium')) {
+            throw new EnvsyncError('PREMIUM_REQUIRED', 'Bitwarden 첨부파일을 쓰려면 프리미엄(또는 조직) 계정이 필요합니다.', '7000바이트를 넘는 파일은 첨부로 저장합니다. 프리미엄이 없으면 envsync init --encrypt 로 sops 모드를 사용하세요.');
+        }
         throw new EnvsyncError('BW_ERROR', `bw ${args.slice(0, 2).join(' ')} 실행에 실패했습니다.`);
     }
     parse(r) {
@@ -89,9 +100,7 @@ export class BwCli {
         if (hits.length > 1) {
             throw new EnvsyncError('DUPLICATE_ITEM', `같은 이름의 항목이 ${hits.length}개 있습니다: ${name}`, 'Bitwarden에서 중복 항목을 정리하세요.');
         }
-        const h = hits[0];
-        // 실제 bw는 빈 노트에 notes: null을 돌려준다.
-        return { id: h.id, name: h.name, notes: h.notes ?? '', revisionDate: h.revisionDate };
+        return toNote(hits[0]);
     }
     async upsertNote(name, content) {
         const folderId = (await this.lookupFolder(true));
@@ -107,6 +116,17 @@ export class BwCli {
             item.notes = content;
             result = this.parse(await this.bw(['edit', 'item', existing.id], { input: b64(item) }));
         }
-        return { id: result.id, name: result.name, notes: result.notes ?? '', revisionDate: result.revisionDate };
+        return toNote(result);
+    }
+    /** bw는 첨부를 디스크 경로로만 받는다(stdin 불가). 첨부 이름은 파일 이름이 된다. */
+    async addAttachment(itemId, filePath) {
+        return toNote(this.parse(await this.bw(['create', 'attachment', '--file', filePath, '--itemid', itemId])));
+    }
+    /** --output 없이 --raw면 bw가 복호화한 바이트를 stdout으로 쓴다. 평문 파일을 만들지 않는다. */
+    async getAttachment(itemId, attachmentId) {
+        return (await this.bw(['get', 'attachment', attachmentId, '--itemid', itemId, '--raw'])).stdout;
+    }
+    async deleteAttachment(itemId, attachmentId) {
+        await this.bw(['delete', 'attachment', attachmentId, '--itemid', itemId]);
     }
 }
