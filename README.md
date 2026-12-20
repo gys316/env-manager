@@ -40,10 +40,12 @@ brew install sops                               # macOS
 **3. envsync CLI**
 
 ```
-npm i -g https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz
+npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz
 # 또는 클론한 폴더에서
 npm install && npm run build && npm link
 ```
+
+릴리스 태그(`v0.1.0`)를 설치합니다. 새 버전이 나오면 [Releases](https://github.com/gys316/env-manager/releases)에서 태그를 확인해 URL의 버전만 바꿔 다시 설치하세요. 아직 릴리스되지 않은 최신 `main`을 쓰려면 `https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz`을 설치합니다.
 
 **4. Claude Code 스킬 (선택)**
 
@@ -229,4 +231,6 @@ export BW_SESSION=$(bw unlock --raw)
 
 ## 개발
 
-`src/`를 고친 뒤에는 `npm run build`로 `dist/`를 다시 만들어 함께 커밋하세요. `npm i -g https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz`는 설치할 때 빌드하지 않고 커밋된 `dist/`를 그대로 씁니다(CI가 `dist/`가 최신인지 검사합니다).
+`src/`를 고친 뒤에는 `npm run build`로 `dist/`를 다시 만들어 함께 커밋하세요. GitHub 태그·브랜치 tarball(`npm i -g https://github.com/gys316/env-manager/archive/...tar.gz`)은 설치할 때 빌드하지 않고 커밋된 `dist/`를 그대로 씁니다(CI가 `dist/`가 최신인지 검사합니다).
+
+릴리스할 때는 `package.json`의 `version`을 올리고, README·INSTALL.md·`skills/envsync/SKILL.md`의 설치 URL 태그를 새 버전으로 바꾼 뒤 `main`에 병합하고 `v<버전>` 태그와 GitHub Release를 만듭니다.

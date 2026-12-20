@@ -35,8 +35,12 @@ export async function gitDir(runner: Runner, root: string): Promise<string> {
   return normalize(r.out);
 }
 
+/**
+ * origin에 설정된 URL을 그대로 읽는다. `git remote get-url`은 url.*.insteadOf 규칙으로
+ * 다시 쓴 주소를 돌려주므로, 기기마다 다른 git 설정이 레포 이름 추론에 섞이지 않도록 쓰지 않는다.
+ */
 export async function originUrl(runner: Runner, root: string): Promise<string | null> {
-  const r = await gitOut(runner, root, ['remote', 'get-url', 'origin']);
+  const r = await gitOut(runner, root, ['config', '--get', 'remote.origin.url']);
   return r.code === 0 && r.out !== '' ? r.out : null;
 }
 
