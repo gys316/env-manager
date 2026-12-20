@@ -35,6 +35,12 @@ test('gitDir and originUrl', async () => {
   expect(await originUrl(spawnRunner, await makeTempRepo())).toBeNull();
 });
 
+test('originUrl ignores url.*.insteadOf rewrites', async () => {
+  const root = await makeTempRepo({ origin: 'git@github.com:kys/my-app.git' });
+  await spawnRunner('git', ['config', 'url.https://proxy.example/mirror/.insteadOf', 'git@github.com:'], { cwd: root });
+  expect(await originUrl(spawnRunner, root)).toBe('git@github.com:kys/my-app.git');
+});
+
 test('isTracked', async () => {
   const root = await makeTempRepo();
   await writeFile(join(root, 'a.txt'), 'x');
