@@ -51,8 +51,10 @@ SOPS 모드(암호화 파일을 git에 커밋하는 방식)를 쓸지 모르면 
 **envsync CLI**
 
 ```
-npm i -g https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz
+npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz
 ```
+
+릴리스 태그(`v0.1.0`)를 설치한다. 사용자가 아직 릴리스되지 않은 최신 `main`을 원할 때만 `https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz`을 쓴다.
 
 레포를 이미 클론했다면 그 폴더에서 `npm install && npm run build && npm link`로 대신한다.
 
