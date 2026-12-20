@@ -20,6 +20,6 @@ export async function makeCtx(opts: {
   const vault = opts.vault ?? new FakeVault({ state: 'unlocked' });
   const io = opts.io ?? new MemoryIo();
   const state = await SyncState.load(path.join(root, '.git'));
-  const ctx: Context = { root, config, backend: new VaultBackend(vault, config), state, io, runner: spawnRunner };
+  const ctx: Context = { root, config, backend: new VaultBackend(root, vault, config), state, io, runner: spawnRunner };
   return { ctx, root, vault, io };
 }

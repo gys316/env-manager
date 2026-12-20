@@ -29,7 +29,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 - `PULL_SKIPPED`(exit 6): 이제 이 PC에서 로컬을 고쳤거나 동기화 기록이 없는 파일에서만 난다(로컬을 안 고쳤으면 pull이 `--force` 없이 원격 변경을 받아온다). 결과 `files`에서 `status: "skipped"`인 파일의 다른 키 이름(`added`/`changed`/`removed`)을 보여주고, `pull --force`(기존 파일은 `<파일>.envsync-backup`으로 백업됨. 다른 내용의 백업이 이미 있으면 `<파일>.envsync-backup-<시각>`)를 할지 묻는다. 승인 후에만 실행한다.
 - `CONFIRMATION_REQUIRED`(exit 8): 아무것도 바뀌지 않았다. `files`의 키 이름을 사용자에게 보여주고 승인받은 뒤 `--yes`를 붙여 다시 실행한다.
 - `UNSUPPORTED_FILE`(exit 2)로 UTF-8이 아니라고 하면: 사용자에게 파일을 UTF-8로 다시 저장하거나 `envsync init --encrypt`를 쓰라고 안내한다. 파일을 직접 열어 변환하지 않는다.
-- `NOTE_TOO_LARGE`(exit 9): vault 모드의 7000바이트 제한. 사용자에게 `envsync init --encrypt`(SOPS 모드)를 안내한다.
+- `PREMIUM_REQUIRED`(exit 9): vault 모드는 7000바이트를 넘는 파일을 Bitwarden 첨부파일로 저장하는데 계정에 프리미엄이 없다. 사용자에게 프리미엄 또는 `envsync init --encrypt`(SOPS 모드)를 안내한다. (이전 버전은 같은 경우 `NOTE_TOO_LARGE`를 냈다.)
 - `MISSING_DEPENDENCY`(exit 7): `bw` 또는 `sops`(3.9 이상)가 없다. 흐름 5대로 설치를 제안한다.
 - `UNSUPPORTED_FILE`/`USAGE`/`NOT_GIT_REPO`/`ALREADY_INITIALIZED`(exit 2): `error.message`와 `error.hint`를 그대로 전달한다.
 - 그 밖의 오류는 `error.code`, `error.message`, `error.hint`만 전달한다. 원인 파악을 위해 비밀값 파일을 열지 않는다.
@@ -60,7 +60,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 | 6 | `PULL_SKIPPED` | 로컬에서 고친(또는 동기화 기록이 없는) 파일이 원격과 달라 pull에서 건너뜀 |
 | 7 | `MISSING_DEPENDENCY` | `bw`/`sops`가 없거나 sops 버전이 3.9 미만 |
 | 8 | `CONFIRMATION_REQUIRED` | 비대화형인데 `--yes` 없이 확인이 필요한 작업 |
-| 9 | `NOTE_TOO_LARGE` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 |
+| 9 | `PREMIUM_REQUIRED` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 |
 
 ## `--json` 출력 스키마
 
