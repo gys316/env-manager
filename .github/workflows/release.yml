@@ -41,8 +41,20 @@ jobs:
         with:
           node-version: 24
 
+      - name: Skip CI runs of commits that are no longer the tip of main
+        id: tip
+        run: |
+          git fetch --quiet origin main
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved past $(git rev-parse --short HEAD); the newer commit's ci will release."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Decide next version and update files
         id: next
+        if: steps.tip.outputs.current == 'true'
         run: node scripts/release.mjs --bump "${{ inputs.bump || 'auto' }}"
 
       - name: Commit, tag and push
