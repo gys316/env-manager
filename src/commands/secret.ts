@@ -6,12 +6,12 @@ import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import type { Runner } from '../exec.js';
 import type { Io } from '../io.js';
-import { parseRef, SECRETS_FILE, type SecretListing, type SecretRef, type SecretSource, type SecretStore } from '../secrets.js';
+import { parseRef, SECRETS_FILE, type SecretListing, type SecretRef, type SecretSource, type SecretWriter } from '../secrets.js';
 
-export type SecretDeps = { store: SecretStore; io: Io; runner: Runner };
+export type SecretDeps = { store: SecretWriter; io: Io; runner: Runner };
 
 /** `envsync:p:KEY`, `p:KEY`, 파일이 `@secrets`인 4단 참조를 받는다. */
-export function parseSetTarget(input: string): SecretRef {
+export function parseSetTarget(input: string, command = 'secret set'): SecretRef {
   const ref = parseRef(input.startsWith('envsync:') ? input : `envsync:${input}`);
   if (!ref) {
     throw new EnvsyncError('USAGE', `참조 형식이 올바르지 않습니다: ${input}`, 'envsync:<프로젝트>:<키> (예: envsync:myapp:OPENAI_API_KEY)');
@@ -19,7 +19,7 @@ export function parseSetTarget(input: string): SecretRef {
   if (ref.file !== undefined && ref.file !== SECRETS_FILE) {
     throw new EnvsyncError(
       'USAGE',
-      `secret set은 프로젝트의 ${SECRETS_FILE} 항목에만 씁니다: ${input}`,
+      `${command}은(는) 프로젝트의 ${SECRETS_FILE} 항목에만 씁니다: ${input}`,
       '레포 파일의 값은 로컬 파일을 고친 뒤 envsync push 로 올리세요.',
     );
   }
@@ -79,7 +79,7 @@ export async function secretSet(deps: SecretDeps, target: string, opts: SetOptio
   if (res.status === 'changed') file.changed = [ref.key];
 
   if (res.status === 'placeholder') {
-    io.info(`Bitwarden에 "${res.item}" 항목을 만들었습니다. 그 항목의 메모에서 ${ref.key}= 뒤에 값을 붙여넣고 저장하세요.`);
+    io.info(res.fillHint ?? `"${res.item}"에 빈 ${ref.key} 자리를 만들었습니다.`);
   } else if (res.status === 'exists') {
     io.info(`${ref.key} 자리가 이미 있습니다: "${res.item}"`);
   } else {
@@ -89,6 +89,23 @@ export async function secretSet(deps: SecretDeps, target: string, opts: SetOptio
     io.warn('클립보드에 값이 남아 있습니다. 다른 내용을 복사해 덮어쓰세요.');
   }
   return { files: [file], extra: { ref: refText, item: res.item, result: res.status } };
+}
+
+/** 프로젝트의 @secrets 항목(bws면 Secrets Manager 프로젝트)에서 키를 지운다. 지우기 전에 확인받는다. */
+export async function secretRemove(deps: Pick<SecretDeps, 'store' | 'io'>, target: string, opts: { yes?: boolean }): Promise<{ files: FileResult[]; extra: Record<string, unknown> }> {
+  const { store, io } = deps;
+  const ref = parseSetTarget(target, 'secret rm');
+  const refText = `envsync:${ref.project}:${ref.key}`;
+  const res = await store.remove(ref.project, ref.key, (item) =>
+    confirmOrThrow(io, !!opts.yes, `"${item}"에서 ${ref.key}를 지울까요? 되돌릴 수 없습니다.`, [
+      { path: SECRETS_FILE, status: 'local-changed', removed: [ref.key] },
+    ]),
+  );
+  io.info(`지웠습니다: ${refText} ("${res.item}")`);
+  if (res.alsoIn.length > 0) {
+    io.warn(`${ref.key} 키가 같은 프로젝트의 다른 파일에 남아 있어 ${refText} 참조는 계속 그 값으로 풀립니다: ${res.alsoIn.join(', ')}`);
+  }
+  return { files: [{ path: SECRETS_FILE, status: 'pushed', removed: [ref.key] }], extra: { ref: refText, item: res.item, result: 'removed' } };
 }
 
 export async function secretList(deps: { store: Pick<SecretSource, 'list'>; io: Io }, project?: string): Promise<SecretListing[]> {

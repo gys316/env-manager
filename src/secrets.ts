@@ -72,10 +72,52 @@ export type SetResult = {
   status: 'added' | 'changed' | 'unchanged' | 'placeholder' | 'exists';
   /** 같은 키가 들어 있는 같은 프로젝트의 다른 파일(참조가 모호해질 수 있음). */
   alsoIn: string[];
+  /** placeholder일 때 사용자가 값을 채우는 곳 안내. */
+  fillHint?: string;
 };
 
+export type ImportResult = { item: string; added: string[]; changed: string[]; unchanged: string[] };
+
+export type RemoveResult = {
+  item: string;
+  /** 지운 뒤에도 같은 키가 남아 있는 같은 프로젝트의 다른 파일(참조는 계속 그 값으로 풀린다). */
+  alsoIn: string[];
+};
+
+/** 비밀값을 쓰고 지우는 곳: Bitwarden 보관함의 `@secrets` 항목(SecretStore) 또는 Secrets Manager(BwsSecretSource). */
+export interface SecretWriter {
+  /** value가 null이면 빈 자리만 만든다(이미 있으면 그대로). confirmOverwrite는 다른 값이 이미 있을 때만 불린다. */
+  set(project: string, key: string, value: string | null, confirmOverwrite: () => Promise<void>): Promise<SetResult>;
+  /** confirm에는 바뀔 키 이름만 넘긴다. */
+  import(
+    project: string,
+    incoming: Map<string, string>,
+    confirm: (diff: { item: string; added: string[]; changed: string[] }) => Promise<void>,
+  ): Promise<ImportResult>;
+  /** 지우기 전에 confirm(item)을 부른다. */
+  remove(project: string, key: string, confirm: (item: string) => Promise<void>): Promise<RemoveResult>;
+}
+
+export function checkKeyName(key: string): void {
+  if (!isKeyName(key)) throw new EnvsyncError('USAGE', `키 이름이 올바르지 않습니다: ${key}`, '영문자/_로 시작하고 영문자·숫자·_ . - 만 쓸 수 있습니다.');
+}
+
+/** import에서 들어온 값과 지금 값을 비교해 키 이름을 나눈다. */
+export function diffIncoming(current: (k: string) => string | undefined, incoming: Map<string, string>): Omit<ImportResult, 'item'> {
+  const added: string[] = [];
+  const changed: string[] = [];
+  const unchanged: string[] = [];
+  for (const [k, v] of incoming) {
+    const old = current(k);
+    if (old === undefined) added.push(k);
+    else if (old !== v) changed.push(k);
+    else unchanged.push(k);
+  }
+  return { added: added.sort(), changed: changed.sort(), unchanged: unchanged.sort() };
+}
+
 /** Bitwarden의 envsync 노트에서 키 단위로 비밀값을 찾고 쓴다. 값은 오류 메시지나 결과에 넣지 않는다. */
-export class SecretStore implements SecretSource {
+export class SecretStore implements SecretSource, SecretWriter {
   private notes?: Note[];
   private parsed = new Map<string, Map<string, string> | null>();
 
@@ -218,7 +260,7 @@ export class SecretStore implements SecretSource {
    * confirmOverwrite는 다른 값이 이미 있을 때만 불린다.
    */
   async set(project: string, key: string, value: string | null, confirmOverwrite: () => Promise<void>): Promise<SetResult> {
-    if (!isKeyName(key)) throw new EnvsyncError('USAGE', `키 이름이 올바르지 않습니다: ${key}`, '영문자/_로 시작하고 영문자·숫자·_ . - 만 쓸 수 있습니다.');
+    checkKeyName(key);
     const { repo, item, values } = await this.secretsNote(project);
     const alsoIn = await this.otherFiles(repo, key);
     const old = values.get(key);
@@ -226,7 +268,8 @@ export class SecretStore implements SecretSource {
       if (old !== undefined) return { item, status: 'exists', alsoIn };
       values.set(key, '');
       await this.save(item, values);
-      return { item, status: 'placeholder', alsoIn };
+      const fillHint = `Bitwarden에 "${item}" 항목을 만들었습니다. 그 항목의 메모에서 ${key}= 뒤에 값을 붙여넣고 저장하세요.`;
+      return { item, status: 'placeholder', alsoIn, fillHint };
     }
     if (old === value) return { item, status: 'unchanged', alsoIn };
     if (old !== undefined && old !== '') await confirmOverwrite();
@@ -240,24 +283,37 @@ export class SecretStore implements SecretSource {
     project: string,
     incoming: Map<string, string>,
     confirm: (diff: { item: string; added: string[]; changed: string[] }) => Promise<void>,
-  ): Promise<{ item: string; added: string[]; changed: string[]; unchanged: string[] }> {
+  ): Promise<ImportResult> {
     const { item, values } = await this.secretsNote(project);
-    const added: string[] = [];
-    const changed: string[] = [];
-    const unchanged: string[] = [];
-    for (const [k, v] of incoming) {
-      if (!values.has(k)) added.push(k);
-      else if (values.get(k) !== v) changed.push(k);
-      else unchanged.push(k);
-    }
-    const sort = (x: string[]) => x.sort();
-    sort(added);
-    sort(changed);
-    sort(unchanged);
-    if (added.length + changed.length === 0) return { item, added, changed, unchanged };
-    await confirm({ item, added, changed });
+    const d = diffIncoming((k) => values.get(k), incoming);
+    if (d.added.length + d.changed.length === 0) return { item, ...d };
+    await confirm({ item, added: d.added, changed: d.changed });
     for (const [k, v] of incoming) values.set(k, v);
     await this.save(item, values);
-    return { item, added, changed, unchanged };
+    return { item, ...d };
+  }
+
+  /**
+   * `@secrets` 항목에서 키를 지운다. 레포 파일(.env 등)에만 있는 키는 지우지 않는다(로컬 파일을 고쳐 push해야 한다).
+   * 키가 하나도 남지 않아도 항목은 빈 채로 둔다.
+   */
+  async remove(project: string, key: string, confirm: (item: string) => Promise<void>): Promise<RemoveResult> {
+    checkKeyName(key);
+    const { repo, item, values } = await this.secretsNote(project);
+    const alsoIn = await this.otherFiles(repo, key);
+    if (!values.has(key)) {
+      if (alsoIn.length > 0) {
+        throw new EnvsyncError(
+          'USAGE',
+          `${key} 키는 ${SECRETS_FILE} 항목이 아니라 레포 파일에 있습니다: ${alsoIn.join(', ')}`,
+          '레포 파일의 키는 로컬 파일에서 지운 뒤 envsync push 로 올리세요.',
+        );
+      }
+      throw new EnvsyncError('SECRET_NOT_FOUND', `envsync:${project}:${key}: "${item}" 항목에 ${key} 키가 없습니다.`, '있는 키는 envsync secret ls --json 으로 확인하세요.');
+    }
+    await confirm(item);
+    values.delete(key);
+    await this.save(item, values);
+    return { item, alsoIn };
   }
 }
