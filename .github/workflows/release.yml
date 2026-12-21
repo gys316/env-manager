@@ -1,0 +1,67 @@
+name: release
+
+# main 의 ci 가 통과하면 마지막 태그 이후 커밋으로 다음 버전을 정해
+# 버전 커밋 → v<버전> 태그 → GitHub Release 까지 만든다.
+# 수동 실행(workflow_dispatch)으로 올림 단계를 직접 고를 수도 있다.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'auto: 커밋 제목으로 결정 / patch / minor / major'
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # ci 가 검사한 바로 그 커밋. 그 사이 main 이 움직였으면 아래 push 가 거절되고,
+          # 새 커밋의 ci 가 끝난 뒤 다시 실행된다.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Decide next version and update files
+        id: next
+        run: node scripts/release.mjs --bump "${{ inputs.bump || 'auto' }}"
+
+      - name: Commit, tag and push
+        if: steps.next.outputs.released == 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "chore(release): ${TAG} [skip ci]"
+          git tag -a "$TAG" -m "$TAG"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/${TAG}"
+
+      - name: Create GitHub Release
+        if: steps.next.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+          PREV: ${{ steps.next.outputs.previous_tag }}
+        run: |
+          gh release create "$TAG" --title "$TAG" --verify-tag --generate-notes \
+            ${PREV:+--notes-start-tag "$PREV"}

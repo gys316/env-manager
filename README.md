@@ -432,4 +432,4 @@ npm run build
 ```
 
 - `src/`를 고친 뒤에는 `npm run build`로 `dist/`를 다시 만들어 함께 커밋하세요. GitHub tarball로 설치할 때는 빌드하지 않고 커밋된 `dist/`를 그대로 씁니다(CI가 `dist/`가 최신인지 검사합니다).
-- 릴리스할 때는 `package.json`의 `version`을 올리고, README·INSTALL.md·`skills/envsync/SKILL.md`의 설치 URL 태그를 새 버전으로 바꾼 뒤 `main`에 병합하고 `v<버전>` 태그와 GitHub Release를 만듭니다.
+- 커밋 제목은 `feat:` `fix:` 같은 [Conventional Commits](https://www.conventionalcommits.org/ko/) 형식으로 씁니다. `main`의 CI가 통과하면 CI가 이 제목으로 버전을 올리고 태그와 GitHub Release를 만듭니다. 자세한 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요.
