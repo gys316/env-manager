@@ -58,6 +58,7 @@ envsync pull
 | git | | |
 | [Bitwarden CLI](https://bitwarden.com/help/cli/) (`bw`) | | |
 | [sops](https://github.com/getsops/sops) | 3.9 이상 | `sops` 모드를 쓸 때만 |
+| [bws](https://bitwarden.com/help/secrets-manager-cli/) | | [클라우드·CI에서 참조를 풀 때만](#클라우드ci에서-쓰기-bitwarden-secrets-manager) |
 
 ### 1. Bitwarden CLI
 
@@ -206,7 +207,7 @@ envsync [옵션] <명령>
 | `remove <file>` | 관리 목록에서 파일을 뺍니다. Bitwarden 항목과 `.gitignore`는 그대로 둡니다. |
 | `run [-e NAME=<참조>]... [--env-file <file>]... -- <명령>` | `envsync:<프로젝트>:<키>` 참조를 값으로 바꿔 명령을 실행하고, 출력에 나온 값은 `***`로 가립니다. [비밀값 참조](#비밀값-참조-envsync프로젝트키)를 보세요. |
 | `secret set <참조> [--clipboard \| --placeholder]` | 비밀값을 프로젝트의 `@secrets` 항목에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다. |
-| `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). |
+| `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). `BWS_ACCESS_TOKEN`이 있으면 Secrets Manager의 프로젝트를 봅니다. |
 | `secret import <프로젝트> <file>` | `KEY=값` 파일의 값을 `@secrets` 항목으로 옮깁니다. 원본은 지우지 않습니다. |
 
 | 옵션 | 설명 |
@@ -343,7 +344,47 @@ envsync secret ls myapp                                       # 키 이름 확�
 
 **기존 키 파일 옮기기**: `envsync secret import myapp ./keys.env`는 `KEY=값` 파일의 키를 `@secrets`로 옮깁니다. 키 이름을 보여 주고 확인받으며, 원본 파일은 직접 지우세요.
 
-참조를 풀려면 Bitwarden 잠금이 풀려 있어야 하므로(`BW_SESSION`), 사용자 PC에서 도는 세션에서만 동작합니다.
+참조를 개인 보관함에서 풀려면 Bitwarden 잠금이 풀려 있어야 하므로(`BW_SESSION`), 기본으로는 사용자 PC에서 도는 세션에서만 동작합니다. 클라우드 세션이나 CI에서는 아래의 Secrets Manager를 쓰세요.
+
+### 클라우드·CI에서 쓰기 (Bitwarden Secrets Manager)
+
+Claude Code 클라우드 세션처럼 사용자 PC가 아닌 곳에서는 개인 보관함을 열 수 없습니다(마스터 비밀번호를 그곳에 둘 수도 없고요). 이럴 때는 [Bitwarden Secrets Manager](https://bitwarden.com/products/secrets-manager/)의 **머신 계정** 토큰 하나만 환경변수 `BWS_ACCESS_TOKEN`으로 두면, 같은 `envsync:<프로젝트>:<키>` 참조를 공식 CLI `bws`로 풉니다.
+
+- 토큰은 머신 계정에 권한을 준 프로젝트만 읽을 수 있습니다. 새어 나가도 그 프로젝트의 키만 노출되고, 웹 앱에서 바로 폐기할 수 있습니다.
+- envsync는 토큰을 명령줄이 아닌 환경변수로만 `bws`에 넘기고, `envsync run`의 자식 프로세스에는 `BWS_ACCESS_TOKEN`을 넘기지 않습니다.
+- 읽기 전용입니다. `secret ls`와 `run`만 되고, `secret set`/`secret import`는 `USAGE` 오류로 멈춥니다. 값은 웹 앱에서 등록하세요.
+
+**1. Secrets Manager 준비** (Bitwarden 웹 앱, 한 번만)
+
+1. Bitwarden 조직을 만들고 Secrets Manager를 켭니다(개인용 무료 플랜이 있습니다).
+2. **프로젝트**를 만듭니다. 이름이 참조의 프로젝트 자리입니다. 예: `myapp`이면 `envsync:myapp:<키>`. 레포 이름(`gys316/app`)으로 만들면 `envsync:app:<키>`처럼 짧은 이름으로도 찾습니다.
+3. 그 프로젝트에 **비밀값**을 추가합니다. 비밀값 이름(Name)이 키입니다. 예: `OPENAI_API_KEY`.
+4. **머신 계정**을 만들고 그 프로젝트에 *읽기* 권한을 준 뒤 **액세스 토큰**을 발급합니다. 토큰은 한 번만 보이니 바로 다음 단계에 넣으세요.
+
+**2. 클라우드 환경 설정** (Claude Code on the web의 환경 설정)
+
+- 환경 변수: `BWS_ACCESS_TOKEN=<발급한 토큰>`. EU 서버를 쓰면 `BWS_SERVER_URL=https://vault.bitwarden.eu`도 넣습니다. 토큰을 채팅에 붙여넣지 마세요.
+- 네트워크: 허용 도메인에 `identity.bitwarden.com`, `api.bitwarden.com`을 추가합니다(EU: `identity.bitwarden.eu`, `api.bitwarden.eu`). 빠지면 `BW_ERROR`(서버에 연결하지 못함)가 납니다.
+- 설정 스크립트로 `bws`와 envsync를 설치합니다. `github.com`과 npm은 기본 허용 목록에 있습니다.
+
+```bash
+BWS_VERSION=2.1.0   # https://github.com/bitwarden/sdk-sm/releases
+curl -fsSL -o /tmp/bws.zip "https://github.com/bitwarden/sdk-sm/releases/download/bws-v${BWS_VERSION}/bws-x86_64-unknown-linux-gnu-${BWS_VERSION}.zip"
+unzip -o /tmp/bws.zip bws -d /usr/local/bin && chmod +x /usr/local/bin/bws
+npm i -g https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz
+```
+
+**3. 쓰기**: PC에서와 똑같습니다.
+
+```bash
+envsync secret ls --json                              # 토큰으로 읽을 수 있는 프로젝트와 키 이름
+envsync run -e envsync:myapp:OPENAI_API_KEY -- npm test
+```
+
+- 백엔드 선택: `ENVSYNC_SECRETS_BACKEND`(`bw` 또는 `bws`)가 있으면 그대로, 없으면 `BWS_ACCESS_TOKEN`이 있을 때 `bws`, 아니면 개인 보관함(`bw`)을 씁니다. PC에 둘 다 있으면서 개인 보관함을 쓰려면 `ENVSYNC_SECRETS_BACKEND=bw`.
+- Secrets Manager에는 파일이 없으므로 `envsync:<프로젝트>:<파일>:<키>`의 파일 자리는 무시합니다. 같은 프로젝트에 같은 이름의 비밀값이 여럿이고 값이 다르면 `AMBIGUOUS_REF`입니다.
+- 프로젝트 이름 찾기 순서: 정확히 같은 이름 → 참조가 `owner/repo`이면 `repo`와 같은 이름 → `/<이름>`으로 끝나는 이름.
+- 토큰이 틀렸거나 폐기되었으면 `NOT_LOGGED_IN`(exit 3), `bws`가 없으면 `MISSING_DEPENDENCY`(exit 7)입니다.
 
 ## 레퍼런스
 
@@ -357,11 +398,11 @@ envsync secret ls myapp                                       # 키 이름 확�
 | 0 | | 성공 |
 | 1 | `UNEXPECTED` | 예상하지 못한 오류 |
 | 2 | `NOT_INITIALIZED` / `USAGE` / `NOT_GIT_REPO` / `ALREADY_INITIALIZED` / `UNSUPPORTED_FILE` | 설정 없음, 사용법 오류 |
-| 3 | `NOT_LOGGED_IN` | `bw login` 필요 |
+| 3 | `NOT_LOGGED_IN` | `bw login` 필요(bws: 토큰이 없거나 틀림) |
 | 4 | `VAULT_LOCKED` | 잠겨 있고 비대화형이라 잠금을 풀 수 없음 |
 | 5 | `CONFLICT` | 원격이 마지막 동기화 이후 바뀌었거나, 기준 없이 내용이 다름 |
 | 6 | `PULL_SKIPPED` | 로컬에서 고친(또는 동기화 기록이 없는) 파일이 원격과 달라 건너뜀 |
-| 7 | `MISSING_DEPENDENCY` | `bw`/`sops`가 없거나 sops 버전이 3.9 미만 |
+| 7 | `MISSING_DEPENDENCY` | `bw`/`bws`/`sops`가 없거나 sops 버전이 3.9 미만 |
 | 8 | `CONFIRMATION_REQUIRED` | 비대화형인데 `--yes` 없이 확인이 필요한 작업 |
 | 9 | `PREMIUM_REQUIRED` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 (`NOTE_TOO_LARGE`는 이전 버전에서만 나옴) |
 | 10 | `SECRET_NOT_FOUND` / `SECRET_EMPTY` / `AMBIGUOUS_REF` | 참조한 비밀값이 없음, 값이 비어 있음, 참조가 여러 값과 맞음 |

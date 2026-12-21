@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { BwCli } from './bitwarden.js';
+import { BwsCli, BwsSecretSource, secretsBackend } from './bws.js';
 import { addFile, removeFile } from './commands/files.js';
 import { init } from './commands/init.js';
 import { pull } from './commands/pull.js';
@@ -10,11 +11,11 @@ import { prepareRun, spawnMasked } from './commands/run.js';
 import { secretImport, secretList, secretSet, type SecretDeps } from './commands/secret.js';
 import { status } from './commands/status.js';
 import { createContext, type Deps, type FileResult } from './context.js';
-import { describeError, exitCodeFor } from './errors.js';
+import { describeError, EnvsyncError, exitCodeFor } from './errors.js';
 import { MIN_MASK_LENGTH as MIN_MASK } from './mask.js';
 import { resolveExecutable, spawnRunner } from './exec.js';
 import { createTerminalIo, type Io } from './io.js';
-import { SecretStore } from './secrets.js';
+import { SecretStore, type SecretSource } from './secrets.js';
 import { ensureUnlocked } from './session.js';
 import { SopsCli } from './sops.js';
 
@@ -48,11 +49,26 @@ function makeDeps(io: Io): Deps {
   };
 }
 
-/** 비밀값 명령은 레포 밖에서도 쓴다. 잠금 해제 후 최신 상태로 동기화한다. */
+/** 비밀값 명령은 레포 밖에서도 쓴다. 잠금 해제 후 최신 상태로 동기화한다. 쓰기는 개인 보관함(bw)에만 한다. */
 async function secretDeps(deps: Deps): Promise<SecretDeps> {
+  if (secretsBackend(process.env) === 'bws') {
+    throw new EnvsyncError(
+      'USAGE',
+      'Secrets Manager(bws) 모드에서는 비밀값을 읽기만 합니다.',
+      '값은 Bitwarden 웹 앱의 Secrets Manager에서 등록하세요. 개인 보관함에 쓰려면 ENVSYNC_SECRETS_BACKEND=bw 로 실행하세요.',
+    );
+  }
   await ensureUnlocked(deps.vault, deps.io);
   await deps.vault.sync();
   return { store: new SecretStore(deps.vault), io: deps.io, runner: deps.runner };
+}
+
+/** 참조를 읽을 곳. BWS_ACCESS_TOKEN이 있으면(또는 ENVSYNC_SECRETS_BACKEND=bws) Secrets Manager, 아니면 개인 보관함. */
+async function secretSource(deps: Deps): Promise<SecretSource> {
+  if (secretsBackend(process.env) === 'bws') {
+    return new BwsSecretSource(new BwsCli(deps.runner, resolveExecutable('bws'), process.env.BWS_ACCESS_TOKEN || undefined));
+  }
+  return (await secretDeps(deps)).store;
 }
 
 async function execute(command: string, g: Globals, fn: (deps: Deps, io: Io) => Promise<Outcome>): Promise<void> {
@@ -175,7 +191,7 @@ async function main(argv: string[]): Promise<void> {
 
   program
     .command('run')
-    .description('envsync:<프로젝트>:<키> 참조를 실제 값으로 바꿔 명령을 실행합니다. 출력에 나온 값은 ***로 가립니다.')
+    .description('envsync:<프로젝트>:<키> 참조를 실제 값으로 바꿔 명령을 실행합니다. 출력에 나온 값은 ***로 가립니다. BWS_ACCESS_TOKEN이 있으면 Bitwarden Secrets Manager(bws)에서 읽습니다.')
     .option('-e, --env <spec>', 'NAME=envsync:<프로젝트>:<키> 또는 envsync:<프로젝트>:<키> (여러 번 가능)', collect, [])
     .option('--env-file <file>', '참조를 담은 KEY=값 파일 (여러 번 가능)', collect, [])
     .option('--no-mask', '출력을 가리지 않고 그대로 연결 (사람이 직접 실행할 때만)')
@@ -184,7 +200,7 @@ async function main(argv: string[]): Promise<void> {
       const io = createTerminalIo({ json: false });
       const deps = makeDeps(io);
       try {
-        const { store } = await secretDeps(deps);
+        const store = await secretSource(deps);
         const prepared = await prepareRun(store, command, { env: o.env, envFiles: o.envFile }, process.env);
         if (prepared.short.length > 0) {
           io.warn(`[envsync] ${MIN_MASK}자보다 짧은 값은 출력에서 가리지 않습니다: ${prepared.short.join(', ')}`);
@@ -214,7 +230,7 @@ async function main(argv: string[]): Promise<void> {
     .command('ls [project]')
     .description('프로젝트별 비밀값 키 이름을 봅니다(값은 보여주지 않음).')
     .action((project: string | undefined) =>
-      execute('secret ls', g(), async (deps) => ({ files: [], extra: { secrets: await secretList(await secretDeps(deps), project) } })),
+      execute('secret ls', g(), async (deps) => ({ files: [], extra: { secrets: await secretList({ store: await secretSource(deps), io: deps.io }, project) } })),
     );
 
   secret

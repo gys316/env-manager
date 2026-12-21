@@ -5,8 +5,8 @@ import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import { Masker, MIN_MASK_LENGTH } from '../mask.js';
 import { findRefs, isKeyName, parseRef, replaceRefs } from '../secrets.js';
-/** 자식에게 넘기지 않는 변수: 자식이 보관함 전체를 열 수 없게 한다. */
-const STRIPPED_ENV = ['BW_SESSION', 'ENVSYNC_BW_PASSWORD'];
+/** 자식에게 넘기지 않는 변수: 자식이 보관함 전체나 Secrets Manager의 다른 비밀값을 열 수 없게 한다. */
+const STRIPPED_ENV = ['BW_SESSION', 'ENVSYNC_BW_PASSWORD', 'BWS_ACCESS_TOKEN'];
 function parseAssignment(spec) {
     const ref = parseRef(spec);
     if (ref)
