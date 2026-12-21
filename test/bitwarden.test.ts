@@ -32,6 +32,15 @@ test('unlock passes password via env only and keeps session for later calls', as
   expect(r.calls[1].env?.ENVSYNC_BW_PASSWORD).toBeUndefined();
 });
 
+test('sessionToken exposes the session; lock runs bw lock and forgets it', async () => {
+  const r = recordingRunner([{ stdout: '' }]);
+  const bw = new BwCli(r.run, exe, 'TOKEN');
+  expect(bw.sessionToken()).toBe('TOKEN');
+  await bw.lock();
+  expect(r.calls[0].args).toEqual(['lock']);
+  expect(bw.sessionToken()).toBeUndefined();
+});
+
 test('unlock failure does not leak stderr or password', async () => {
   const r = recordingRunner([{ code: 1, stderr: 'Invalid master password. hunter2' }]);
   const err = await new BwCli(r.run, exe).unlock('hunter2').catch((e) => e);

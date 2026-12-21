@@ -19,7 +19,7 @@ description: "envsync:<프로젝트>:<키> 형식의 비밀값 참조를 쓰는 
 2. 참조를 실제 값으로 바꾼 파일(`.env` 등)을 만들지 않는다. 참조만 적은 파일(예: `.env.refs`)은 만들어도 되고 커밋해도 된다.
 3. 사용자가 채팅에 값을 직접 붙여넣었으면 쓰지 말고, `envsync-secret-new` 스킬로 등록하라고 안내한다(값이 이미 대화 기록에 남았으니 키를 바꾸는 것도 권한다).
 4. `--no-mask`는 쓰지 않는다(사람이 직접 터미널에서 쓰는 옵션).
-5. 마스터 비밀번호와 `BW_SESSION`, `BWS_ACCESS_TOKEN`을 요청하거나 받지 않고, `bw unlock`을 실행하지 않는다. `BWS_ACCESS_TOKEN`을 출력하거나 `bws` 명령을 직접 실행해 값을 보지 않는다.
+5. 마스터 비밀번호와 `BW_SESSION`, `BWS_ACCESS_TOKEN`을 요청하거나 받지 않고, `bw unlock`, `envsync unlock`을 실행하지 않는다. `BWS_ACCESS_TOKEN`을 출력하거나 `bws` 명령을 직접 실행해 값을 보지 않는다.
 
 ## 쓰는 법
 
@@ -54,7 +54,7 @@ envsync run --env-file .env.refs -- npm run dev
 | `SECRET_NOT_FOUND` (10) | 사용자에게 키 이름을 확인하고, 아직 없으면 `envsync-secret-new` 스킬로 등록을 안내한다. |
 | `SECRET_EMPTY` (10) | 빈 자리만 있다. 힌트에 나온 Bitwarden 항목에 값을 붙여넣으라고 안내한다(`envsync-secret-new` 참고). |
 | `AMBIGUOUS_REF` (10) | 같은 키가 여러 파일에 다른 값으로 있거나 짧은 프로젝트 이름이 여러 레포와 맞는다. 힌트대로 파일이나 `owner/repo`까지 적은 참조로 다시 실행한다. 어느 쪽인지 모르면 사용자에게 묻는다. |
-| `VAULT_LOCKED` (4) / `NOT_LOGGED_IN` (3) | 비밀번호를 받지 말고 안내한다: "`BW_SESSION`을 설정한 셸에서 Claude Code를 다시 시작하세요(PowerShell: `$env:BW_SESSION = (bw unlock --raw)`, bash/zsh: `export BW_SESSION=$(bw unlock --raw)`)". `NOT_LOGGED_IN`이면 `bw login`이 먼저다. |
+| `VAULT_LOCKED` (4) / `NOT_LOGGED_IN` (3) | 비밀번호를 받지 말고 안내한다: "`BW_SESSION`을 설정한 셸에서 Claude Code를 다시 시작하세요(PowerShell: `envsync unlock | Invoke-Expression`, bash/zsh: `eval "$(envsync unlock)"`)". `NOT_LOGGED_IN`이면 `bw login`이 먼저다. |
 | `MISSING_DEPENDENCY` (7) | `bw`가 없다. `envsync` 스킬의 설치 흐름을 따른다. |
 | `USAGE` (2) | `--` 를 빠뜨렸거나 `-e` 형식이 틀렸다. 메시지대로 고친다. |
 

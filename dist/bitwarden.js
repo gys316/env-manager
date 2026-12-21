@@ -74,6 +74,13 @@ export class BwCli {
             throw new EnvsyncError('BW_ERROR', '마스터 비밀번호가 틀렸거나 잠금 해제 실패');
         this.session = token;
     }
+    sessionToken() {
+        return this.session;
+    }
+    async lock() {
+        await this.bw(['lock']);
+        this.session = undefined;
+    }
     async sync() {
         await this.bw(['sync']);
     }
