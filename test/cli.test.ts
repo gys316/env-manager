@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -69,7 +69,7 @@ describe('cli', () => {
     const r = await run(['--help'], process.cwd());
     expect(r.code).toBe(0);
     const out = r.stdout.toString();
-    for (const c of ['init', 'push', 'pull', 'status', 'add', 'remove']) expect(out).toContain(c);
+    for (const c of ['init', 'push', 'pull', 'status', 'add', 'remove', 'run', 'secret']) expect(out).toContain(c);
   });
 
   test('--version prints package version', async () => {
@@ -82,4 +82,66 @@ describe('cli', () => {
     const r = await run(['bogus'], process.cwd());
     expect(r.code).toBe(2);
   });
+
+  describe.skipIf(process.platform === 'win32')('run / secret with a fake bw', () => {
+    /** 메모리 대신 JSON 파일에 항목을 두는 가짜 bw. 실제 bw처럼 BW_SESSION 없이는 잠겨 있다. */
+    async function fakeBw(items: Array<{ name: string; notes: string }>): Promise<{ env: Record<string, string>; db: string }> {
+      const dir = await mkdtemp(path.join(tmpdir(), 'fakebw-'));
+      const db = path.join(dir, 'db.json');
+      await writeFile(db, JSON.stringify(items.map((it, i) => ({ id: `i${i}`, type: 2, folderId: 'F', revisionDate: 'r', ...it }))));
+      const script = `#!${process.execPath}
+const fs = require('node:fs');
+const db = ${JSON.stringify(db)};
+const a = process.argv.slice(2);
+const items = JSON.parse(fs.readFileSync(db, 'utf8'));
+const out = (v) => process.stdout.write(JSON.stringify(v));
+const stdin = () => JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));
+if (a[0] === 'status') out({ status: process.env.BW_SESSION ? 'unlocked' : 'locked' });
+else if (a[0] === 'sync') {}
+else if (a[0] === 'list' && a[1] === 'folders') out([{ id: 'F', name: 'envsync' }]);
+else if (a[0] === 'list' && a[1] === 'items') out(items.filter((i) => i.name.includes(a[a.indexOf('--search') + 1])));
+else if (a[0] === 'create' && a[1] === 'item') { const it = { ...stdin(), id: 'n' + items.length, revisionDate: 'r' }; items.push(it); fs.writeFileSync(db, JSON.stringify(items)); out(it); }
+else if (a[0] === 'get' && a[1] === 'item') out(items.find((i) => i.id === a[2]));
+else if (a[0] === 'edit' && a[1] === 'item') { const it = stdin(); items[items.findIndex((i) => i.id === a[2])] = it; fs.writeFileSync(db, JSON.stringify(items)); out(it); }
+else { process.stderr.write('unsupported'); process.exit(1); }
+`;
+      await writeFile(path.join(dir, 'bw'), script, { mode: 0o755 });
+      return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, BW_SESSION: 'sess' }, db };
+    }
+
+    test('run injects the value, masks output and keeps the exit code', async () => {
+      const { env } = await fakeBw([{ name: 'envsync:kys/app:.env', notes: 'OPENAI_KEY=sk-live-abcdef\n' }]);
+      const r = await spawnRunner(
+        process.execPath,
+        [cliPath, 'run', '-e', 'K=envsync:app:OPENAI_KEY', '--', process.execPath, '-e', 'console.log("key=" + process.env.K + " session=" + process.env.BW_SESSION); process.exit(4)'],
+        { env },
+      );
+      expect(r.code).toBe(4);
+      expect(r.stdout.toString()).toBe('key=*** session=undefined\n');
+    });
+
+    test('run reports a missing secret with exit 10 on stderr only', async () => {
+      const { env } = await fakeBw([]);
+      const r = await spawnRunner(process.execPath, [cliPath, 'run', '--', 'echo', 'envsync:app:NOPE'], { env });
+      expect(r.code).toBe(10);
+      expect(r.stdout.toString()).toBe('');
+      expect(r.stderr).toContain('SECRET_NOT_FOUND');
+    });
+
+    test('run without an unlocked vault -> VAULT_LOCKED (exit 4)', async () => {
+      const { env } = await fakeBw([]);
+      const r = await spawnRunner(process.execPath, [cliPath, 'run', '--', 'true'], { env: { ...env, BW_SESSION: '' } });
+      expect(r.code).toBe(4);
+    });
+
+    test('secret set --placeholder then ls --json shows the empty key', async () => {
+      const { env } = await fakeBw([]);
+      const set = await spawnRunner(process.execPath, [cliPath, 'secret', 'set', 'envsync:newapp:TOKEN', '--placeholder', '--json'], { env });
+      expect(set.code).toBe(0);
+      expect(JSON.parse(set.stdout.toString())).toMatchObject({ ok: true, command: 'secret set', item: 'envsync:newapp:@secrets', result: 'placeholder' });
+      const ls = await spawnRunner(process.execPath, [cliPath, 'secret', 'ls', 'newapp', '--json'], { env });
+      expect(JSON.parse(ls.stdout.toString())).toMatchObject({ ok: true, secrets: [{ project: 'newapp', file: '@secrets', keys: ['TOKEN'], empty: ['TOKEN'] }] });
+    });
+  });
 });
+

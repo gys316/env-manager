@@ -15,7 +15,10 @@ export type ErrorCode =
   | 'PREMIUM_REQUIRED'
   | 'DUPLICATE_ITEM'
   | 'BW_ERROR'
-  | 'SOPS_ERROR';
+  | 'SOPS_ERROR'
+  | 'SECRET_NOT_FOUND'
+  | 'SECRET_EMPTY'
+  | 'AMBIGUOUS_REF';
 
 export class EnvsyncError extends Error {
   code: ErrorCode;
@@ -48,6 +51,9 @@ const EXIT_CODES: Record<ErrorCode, number> = {
   DUPLICATE_ITEM: 9,
   BW_ERROR: 9,
   SOPS_ERROR: 9,
+  SECRET_NOT_FOUND: 10,
+  SECRET_EMPTY: 10,
+  AMBIGUOUS_REF: 10,
 };
 
 export function exitCodeFor(code: ErrorCode): number {

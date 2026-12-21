@@ -22,7 +22,7 @@
 | Bitwarden CLI | `bw --version` | 있음 |
 | sops (SOPS 모드를 쓸 때만) | `sops --version --disable-version-check` | 3.9 이상 |
 | envsync | `envsync --version` | 있음 |
-| 스킬 | `~/.claude/skills/envsync/SKILL.md` 존재 | 있음 |
+| 스킬 | `~/.claude/skills/` 아래 `envsync`, `envsync-secret-ref`, `envsync-secret-new`, `envsync-migrate`의 `SKILL.md` 존재 | 넷 다 있음 |
 
 Node.js가 22.12 미만이면 설치를 멈추고 사용자에게 Node 업그레이드를 요청한다(nvm 등 사용자 환경에 따라 다르므로 에이전트가 임의로 바꾸지 않는다).
 
@@ -61,10 +61,10 @@ npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz
 **Claude Code 스킬**
 
 ```
-npx skills add gys316/env-manager --skill envsync -a claude-code -g -y
+npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g -y
 ```
 
-클론한 폴더가 있다면 `gys316/env-manager` 대신 그 경로를 넣어도 된다(예: `npx skills add ./env-manager --skill envsync -a claude-code -g -y`). 스킬은 다음 Claude Code 세션부터 불러온다.
+클론한 폴더가 있다면 `gys316/env-manager` 대신 그 경로를 넣어도 된다(예: `npx skills add ./env-manager --skill 'envsync*' -a claude-code -g -y`). 스킬은 다음 Claude Code 세션부터 불러온다.
 
 ## 3. 검증
 

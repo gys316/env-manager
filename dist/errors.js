@@ -28,6 +28,9 @@ const EXIT_CODES = {
     DUPLICATE_ITEM: 9,
     BW_ERROR: 9,
     SOPS_ERROR: 9,
+    SECRET_NOT_FOUND: 10,
+    SECRET_EMPTY: 10,
+    AMBIGUOUS_REF: 10,
 };
 export function exitCodeFor(code) {
     return EXIT_CODES[code];

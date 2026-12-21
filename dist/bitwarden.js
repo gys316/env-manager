@@ -102,6 +102,13 @@ export class BwCli {
         }
         return toNote(hits[0]);
     }
+    async listNotes(prefix) {
+        const folderId = await this.lookupFolder(false);
+        if (!folderId)
+            return [];
+        const items = this.parse(await this.bw(['list', 'items', '--folderid', folderId, '--search', prefix]));
+        return items.filter((i) => i.type === 2 && i.name.startsWith(prefix)).map(toNote);
+    }
     async upsertNote(name, content) {
         const folderId = (await this.lookupFolder(true));
         const existing = await this.findNote(name);

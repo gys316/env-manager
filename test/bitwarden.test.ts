@@ -197,3 +197,20 @@ test('premium error maps to PREMIUM_REQUIRED with a sops hint', async () => {
   expect(err).toMatchObject({ code: 'PREMIUM_REQUIRED' });
   expect(String(err.hint)).toContain('--encrypt');
 });
+
+test('listNotes returns secure notes whose name starts with the prefix', async () => {
+  const r = recordingRunner([
+    { stdout: '[{"id":"F1","name":"envsync"}]' },
+    {
+      stdout:
+        '[{"id":"1","type":2,"name":"envsync:o/r:.env","notes":"A=1","revisionDate":"r"},' +
+        '{"id":"2","type":2,"name":"other envsync:x","notes":"","revisionDate":"r"},' +
+        '{"id":"3","type":1,"name":"envsync:login"}]',
+    },
+  ]);
+  const notes = await new BwCli(r.run, exe, 'T').listNotes('envsync:');
+  expect(notes.map((n) => n.name)).toEqual(['envsync:o/r:.env']);
+  expect(r.calls[1].args).toEqual(['list', 'items', '--folderid', 'F1', '--search', 'envsync:']);
+  const r2 = recordingRunner([{ stdout: '[]' }]);
+  expect(await new BwCli(r2.run, exe, 'T').listNotes('envsync:')).toEqual([]);
+});

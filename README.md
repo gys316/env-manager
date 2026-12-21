@@ -13,6 +13,7 @@
 7. [Bitwarden 저장 구조](#bitwarden-저장-구조)
 8. [문제 해결](#문제-해결)
 9. [AI 에이전트에서 쓰기](#ai-에이전트에서-쓰기)
+10. [비밀값 참조 (envsync:프로젝트:키)](#비밀값-참조-envsync프로젝트키)
 
 ## 설치
 
@@ -50,10 +51,10 @@ npm install && npm run build && npm link
 **4. Claude Code 스킬 (선택)**
 
 ```
-npx skills add gys316/env-manager --skill envsync -a claude-code -g
+npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g
 ```
 
-`-g`는 사용자 전체(`~/.claude/skills`)에 설치하고, 빼면 현재 프로젝트의 `.claude/skills`에 설치합니다. 클론한 폴더가 있으면 `gys316/env-manager` 대신 경로를 넣어도 됩니다(`npx skills add ./env-manager --skill envsync -a claude-code -g`). 업데이트는 `npx skills update envsync`, 제거는 `npx skills remove envsync`입니다.
+`-g`는 사용자 전체(`~/.claude/skills`)에 설치하고, 빼면 현재 프로젝트의 `.claude/skills`에 설치합니다. 클론한 폴더가 있으면 `gys316/env-manager` 대신 경로를 넣어도 됩니다(`npx skills add ./env-manager --skill 'envsync*' -a claude-code -g`). `'envsync*'`는 기본 스킬 `envsync`와 [비밀값 참조](#비밀값-참조-envsync프로젝트키)용 스킬 세 개(`envsync-secret-ref`, `envsync-secret-new`, `envsync-migrate`)를 모두 설치합니다. 업데이트는 `npx skills update`, 제거는 `npx skills remove 'envsync*'`입니다.
 
 **설치 확인**
 
@@ -136,6 +137,10 @@ envsync [전역 옵션] <명령>
 | `status` | 로컬과 Bitwarden의 동기화 상태를 봅니다. |
 | `add <file>` | 관리할 파일을 추가합니다. `.env` 계열 또는 `.yml`/`.yaml`만 가능합니다. |
 | `remove <file>` | 관리 목록에서 파일을 뺍니다. Bitwarden 항목과 `.gitignore` 항목은 그대로 둡니다. |
+| `run [-e NAME=<참조>]... [--env-file <file>]... -- <명령>` | `envsync:<프로젝트>:<키>` 참조를 값으로 바꿔 명령을 실행하고, 출력에 나온 값은 `***`로 가립니다. [비밀값 참조](#비밀값-참조-envsync프로젝트키) 참고. |
+| `secret set <참조> [--clipboard \| --placeholder]` | 비밀값을 프로젝트의 `@secrets` 항목에 저장합니다. 기본은 터미널에서 화면에 표시하지 않고 입력받습니다. |
+| `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여주지 않음). |
+| `secret import <프로젝트> <file>` | `KEY=값` 파일의 값을 `@secrets` 항목으로 옮깁니다. 원본은 지우지 않습니다. |
 
 전역 옵션:
 
@@ -161,6 +166,9 @@ envsync [전역 옵션] <명령>
 | 7 | `MISSING_DEPENDENCY` | `bw`/`sops`가 없거나 sops 버전이 3.9 미만 |
 | 8 | `CONFIRMATION_REQUIRED` | 비대화형인데 `--yes` 없이 확인이 필요한 작업 |
 | 9 | `PREMIUM_REQUIRED` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 (`NOTE_TOO_LARGE`는 이전 버전에서만 나옴) |
+| 10 | `SECRET_NOT_FOUND` / `SECRET_EMPTY` / `AMBIGUOUS_REF` | 참조한 비밀값이 없음, 값이 비어 있음, 참조가 여러 값과 맞음 |
+
+`run`은 실행한 명령의 종료 코드를 그대로 돌려줍니다. envsync 자체 오류이면 stderr에 `[envsync] 오류(<코드>)` 줄이 나옵니다.
 
 ## Bitwarden 저장 구조
 
@@ -168,6 +176,7 @@ envsync [전역 옵션] <명령>
 - 항목 이름: `envsync:<owner>/<repo>:<파일경로>` (예: `envsync:me/app:backend/.env`).
 - 7000바이트(UTF-8)를 넘는 파일은 같은 항목의 첨부파일로 올리고, 노트 본문에는 `envsync:attachment {"v":1,"id":…,"sha256":…,"size":…}` 한 줄(첨부 id와 내용 해시)만 둡니다. 내려받을 때 해시를 확인합니다. 파일이 다시 작아지면 노트 본문으로 돌아가고 첨부는 지웁니다.
 - SOPS 모드의 개인키 항목: `envsync:<owner>/<repo>:age-key`.
+- `secret set`/`secret import`로 저장한 비밀값: `envsync:<프로젝트>:@secrets` (`KEY="값"` 줄). 프로젝트가 이미 Bitwarden에 있는 레포와 맞으면 그 레포 이름(`owner/repo`)을 씁니다.
 - 이름이 완전히 일치하는 항목을 찾으며, 같은 이름이 둘 이상이면 `DUPLICATE_ITEM`으로 멈춥니다.
 - 동기화 상태(해시와 원격 버전만, 값은 없음)는 `<git-dir>/envsync/state.json`에 저장합니다.
 
@@ -213,7 +222,7 @@ git rm --cached backend/.env
 Claude Code용 스킬이 `skills/envsync`에 들어 있습니다. [설치](#설치)의 4번처럼 `npx skills`로 설치합니다.
 
 ```
-npx skills add gys316/env-manager --skill envsync -a claude-code -g
+npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g
 ```
 
 `npx skills`를 쓸 수 없으면 폴더를 직접 복사해도 됩니다(`skills/envsync` → `~/.claude/skills/envsync`).
@@ -228,6 +237,44 @@ export BW_SESSION=$(bw unlock --raw)
 ```
 
 스킬은 항상 `--json`으로 실행하고, 비밀값 파일 내용은 읽거나 출력하지 않으며, `push` / `pull --force` / `--yes`는 변경 요약(키 이름)을 보여주고 승인을 받은 뒤에만 실행합니다.
+
+## 비밀값 참조 (envsync:프로젝트:키)
+
+에이전트에게 비밀번호나 API 키가 필요할 때 값을 채팅에 붙여넣지 말고 참조만 알려 주세요.
+
+```
+envsync:myapp:OPENAI_API_KEY        # 프로젝트 myapp의 OPENAI_API_KEY
+envsync:gys316/app:backend/.env:DB_URL   # 파일까지 지정
+```
+
+- 프로젝트는 레포 이름(`owner/repo`), `/` 뒤의 짧은 이름, 또는 레포와 상관없는 이름(`openai` 등)입니다.
+- 키는 그 프로젝트의 Bitwarden 항목들에서 찾습니다. envsync로 올린 레포의 `.env` 파일(KEY=값 형식만, YAML 제외)과 `secret set`/`secret import`로 저장한 `@secrets` 항목입니다. 같은 키가 여러 파일에 서로 다른 값으로 있으면 `AMBIGUOUS_REF`로 멈추니 파일까지 적으세요.
+
+**쓰기**: 에이전트는 값을 읽지 않고 `envsync run`으로 명령에만 넣습니다.
+
+```
+envsync run -e OPENAI_API_KEY=envsync:myapp:OPENAI_API_KEY -- npm test
+envsync run -e envsync:myapp:OPENAI_API_KEY -- python script.py        # 변수 이름 = 키 이름
+envsync run --env-file .env.refs -- npm run dev                          # 참조만 담은 파일(커밋 가능)
+envsync run -- curl -H "Authorization: Bearer envsync:myapp:TOKEN" https://api.example.com
+```
+
+명령의 옵션이 envsync 옵션으로 읽히지 않도록 명령은 `--` 뒤에 씁니다. 자식 프로세스의 stdout/stderr에 값이 그대로 나오면 `***`로 가립니다(4자 미만 값은 가리지 않음). 자식에게는 `BW_SESSION`을 넘기지 않습니다. 가리기는 실수로 값이 출력되는 것을 막을 뿐, 값을 변형해 출력하는 명령까지 막지는 못합니다. 에이전트 쪽 규칙은 `envsync-secret-ref` 스킬에 있습니다.
+
+**새 키 등록**: 값은 사용자가 직접 넣습니다.
+
+```
+envsync secret set envsync:myapp:OPENAI_API_KEY               # 화면에 표시하지 않고 입력
+envsync secret set envsync:myapp:OPENAI_API_KEY --clipboard   # 클립보드에서 읽기(에이전트가 실행해도 값이 보이지 않음)
+envsync secret set envsync:myapp:OPENAI_API_KEY --placeholder # 빈 자리만 만들고 Bitwarden 앱에서 붙여넣기
+envsync secret ls myapp                                       # 키 이름 확인
+```
+
+이미 다른 값이 있으면 덮어쓰기 전에 확인합니다(`--json`에서는 `CONFIRMATION_REQUIRED`, 승인 후 `--yes`).
+
+**기존 키 파일 옮기기**: `envsync secret import myapp ./keys.env`는 `KEY=값` 파일의 키를 `@secrets`로 옮깁니다. 키 이름을 보여주고 확인받으며, 원본 파일은 직접 지우세요.
+
+참조를 풀려면 Bitwarden에 로그인해 잠금이 풀려 있어야 하므로(`BW_SESSION`), 사용자 PC에서 도는 세션에서만 동작합니다.
 
 ## 개발
 

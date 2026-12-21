@@ -20,7 +20,13 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 2. **env를 바꾼 뒤 반영할 때**: 먼저 `envsync push --json`(`--yes` 없이)을 실행한다. 아무것도 쓰지 않고 `CONFIRMATION_REQUIRED`(exit 8)로 끝나며, `files`에 올릴 파일별 `added`/`changed`/`removed` 키 이름(또는 `opaque`)이 담긴다. 이 키 이름을 사용자에게 보여주고 승인받은 뒤에만 `envsync push --yes --json`을 실행한다. push 결과의 키 이름을 요약해서 보고한다. 바뀐 파일이 없으면 첫 실행이 그대로 `ok: true`로 끝난다. SOPS 모드이면 생성된 `<파일>.enc`를 커밋하라고 안내한다. push가 `.envsync.config`가 바뀌었다고 알리면(binary 형식 전환) `.envsync.config`도 `.enc`와 함께 커밋하라고 안내한다. pull이 `.gitignore`에 파일을 추가했다고 경고하면 `.gitignore` 변경을 커밋하라고 안내한다.
 3. **다른 PC의 변경을 받을 때**: 별도 `fetch` 명령은 없다. `envsync status --json`(내부에서 `bw sync` 실행)으로 `remote-changed`인 파일을 확인한다. `remote-changed`는 이 PC에서 로컬을 고치지 않았다는 뜻이므로 `envsync pull --json`이 `--force` 없이 원격 내용으로 갱신한다(fast-forward, 백업 없음). 사용자에게 어떤 파일이 갱신되는지 알리고 pull을 실행한다. `conflict`(양쪽 다 바뀜)나 `differs`(동기화 기록 없이 내용이 다름)이면 pull은 그 파일을 건너뛰고 `PULL_SKIPPED`로 끝난다.
 4. 결과는 키 이름과 경로까지만 사용자에게 전달한다.
-5. **설치·업데이트·점검 요청을 받았을 때**: 레포의 `INSTALL.md` 절차를 따른다. 요약하면 `node --version`(22.12 이상), `bw --version`, `envsync --version`, SOPS 모드라면 `sops --version --disable-version-check`(3.9 이상)로 확인한다. 빠진 것만 설치 목록으로 보여 주고 승인을 받은 뒤 설치한다(Windows: `winget install --id Bitwarden.CLI -e`, `winget install --id SecretsOPerationS.SOPS -e` / macOS: `brew install bitwarden-cli sops` / 공통: `npm i -g @bitwarden/cli`, envsync는 `npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz`). 스킬 업데이트는 `npx skills update envsync`다. `bw login`·`bw unlock`은 실행하지 않고 사용자에게 안내만 한다.
+5. **설치·업데이트·점검 요청을 받았을 때**: 레포의 `INSTALL.md` 절차를 따른다. 요약하면 `node --version`(22.12 이상), `bw --version`, `envsync --version`, SOPS 모드라면 `sops --version --disable-version-check`(3.9 이상)로 확인한다. 빠진 것만 설치 목록으로 보여 주고 승인을 받은 뒤 설치한다(Windows: `winget install --id Bitwarden.CLI -e`, `winget install --id SecretsOPerationS.SOPS -e` / macOS: `brew install bitwarden-cli sops` / 공통: `npm i -g @bitwarden/cli`, envsync는 `npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz`). 스킬 설치는 `npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g -y`(이 스킬과 아래 관련 스킬 셋), 업데이트는 `npx skills update`다. `bw login`·`bw unlock`은 실행하지 않고 사용자에게 안내만 한다.
+
+## 관련 스킬
+
+- `envsync-secret-ref`: 사용자가 `envsync:<프로젝트>:<키>` 참조를 주거나 작업에 키가 필요할 때. `envsync run`으로 값을 보지 않고 쓴다.
+- `envsync-secret-new`: 아직 없는 키를 사용자가 채팅을 거치지 않고 등록하게 할 때.
+- `envsync-migrate`: 기존 `.env`나 따로 모아 둔 키 파일을 envsync로 옮길 때.
 
 ## 오류 처리
 
@@ -46,6 +52,8 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 | `envsync push --force --yes --json` | 충돌 검사 없이 덮어쓰기 (명시적 승인 필요) |
 | `envsync add <file> --json` / `envsync remove <file> --json` | 관리 파일 추가/제거 (Bitwarden 항목은 삭제하지 않음) |
 | `envsync init [--encrypt] [--repo <owner/repo>] --yes --json` | 초기화. 비밀번호가 필요할 수 있으므로 보통 사용자가 직접 실행하도록 안내한다 |
+| `envsync run -e NAME=envsync:<프로젝트>:<키> -- <명령>` | 참조를 값으로 바꿔 명령 실행, 출력의 값은 `***` (`envsync-secret-ref` 스킬) |
+| `envsync secret set/ls/import ... --json` | `@secrets` 항목의 비밀값 등록·키 이름 보기·파일 옮기기 (`envsync-secret-new`, `envsync-migrate` 스킬) |
 
 ## 종료 코드
 
@@ -61,6 +69,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 | 7 | `MISSING_DEPENDENCY` | `bw`/`sops`가 없거나 sops 버전이 3.9 미만 |
 | 8 | `CONFIRMATION_REQUIRED` | 비대화형인데 `--yes` 없이 확인이 필요한 작업 |
 | 9 | `PREMIUM_REQUIRED` / `DUPLICATE_ITEM` / `BW_ERROR` / `SOPS_ERROR` | 저장소 쪽 오류 |
+| 10 | `SECRET_NOT_FOUND` / `SECRET_EMPTY` / `AMBIGUOUS_REF` | 참조한 비밀값이 없음 / 비어 있음 / 여러 값과 맞음 |
 
 ## `--json` 출력 스키마
 
