@@ -60,6 +60,10 @@ export class FakeVault implements Vault {
     return this.notes.get(name) ?? null;
   }
 
+  async listNotes(prefix: string): Promise<Note[]> {
+    return [...this.notes.values()].filter((n) => n.name.startsWith(prefix));
+  }
+
   async upsertNote(name: string, content: string): Promise<Note> {
     const existing = this.notes.get(name);
     const note: Note = {

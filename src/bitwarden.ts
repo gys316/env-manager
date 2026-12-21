@@ -11,6 +11,8 @@ export interface Vault {
   unlock(password: string): Promise<void>;
   sync(): Promise<void>;
   findNote(name: string): Promise<Note | null>;
+  /** envsync 폴더에서 이름이 prefix로 시작하는 보안 노트를 모두 돌려준다. */
+  listNotes(prefix: string): Promise<Note[]>;
   upsertNote(name: string, content: string): Promise<Note>;
   /** 디스크의 파일을 항목에 첨부한다. 첨부 목록이 담긴 항목을 돌려준다. */
   addAttachment(itemId: string, filePath: string): Promise<Note>;
@@ -130,6 +132,15 @@ export class BwCli implements Vault {
       throw new EnvsyncError('DUPLICATE_ITEM', `같은 이름의 항목이 ${hits.length}개 있습니다: ${name}`, 'Bitwarden에서 중복 항목을 정리하세요.');
     }
     return toNote(hits[0]);
+  }
+
+  async listNotes(prefix: string): Promise<Note[]> {
+    const folderId = await this.lookupFolder(false);
+    if (!folderId) return [];
+    const items = this.parse<RawItem[]>(
+      await this.bw(['list', 'items', '--folderid', folderId, '--search', prefix]),
+    );
+    return items.filter((i) => i.type === 2 && i.name.startsWith(prefix)).map(toNote);
   }
 
   async upsertNote(name: string, content: string): Promise<Note> {

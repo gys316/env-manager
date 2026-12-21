@@ -6,11 +6,16 @@ import { addFile, removeFile } from './commands/files.js';
 import { init } from './commands/init.js';
 import { pull } from './commands/pull.js';
 import { push } from './commands/push.js';
+import { prepareRun, spawnMasked } from './commands/run.js';
+import { secretImport, secretList, secretSet, type SecretDeps } from './commands/secret.js';
 import { status } from './commands/status.js';
 import { createContext, type Deps, type FileResult } from './context.js';
 import { describeError, exitCodeFor } from './errors.js';
+import { MIN_MASK_LENGTH as MIN_MASK } from './mask.js';
 import { resolveExecutable, spawnRunner } from './exec.js';
 import { createTerminalIo, type Io } from './io.js';
+import { SecretStore } from './secrets.js';
+import { ensureUnlocked } from './session.js';
 import { SopsCli } from './sops.js';
 
 type Globals = { yes?: boolean; json?: boolean; force?: boolean };
@@ -34,6 +39,22 @@ function fileLine(r: FileResult): string {
 }
 
 /** json 모드에서는 stdout에 JSON 한 줄만, 사람이 읽는 글은 모두 stderr로 보낸다. */
+function makeDeps(io: Io): Deps {
+  return {
+    runner: spawnRunner,
+    io,
+    vault: new BwCli(spawnRunner, resolveExecutable('bw'), process.env.BW_SESSION || undefined),
+    sops: new SopsCli(spawnRunner, resolveExecutable('sops')),
+  };
+}
+
+/** 비밀값 명령은 레포 밖에서도 쓴다. 잠금 해제 후 최신 상태로 동기화한다. */
+async function secretDeps(deps: Deps): Promise<SecretDeps> {
+  await ensureUnlocked(deps.vault, deps.io);
+  await deps.vault.sync();
+  return { store: new SecretStore(deps.vault), io: deps.io, runner: deps.runner };
+}
+
 async function execute(command: string, g: Globals, fn: (deps: Deps, io: Io) => Promise<Outcome>): Promise<void> {
   const json = !!g.json;
   const base = createTerminalIo({ json });
@@ -45,12 +66,7 @@ async function execute(command: string, g: Globals, fn: (deps: Deps, io: Io) => 
       base.warn(msg);
     },
   };
-  const deps: Deps = {
-    runner: spawnRunner,
-    io,
-    vault: new BwCli(spawnRunner, resolveExecutable('bw'), process.env.BW_SESSION || undefined),
-    sops: new SopsCli(spawnRunner, resolveExecutable('sops')),
-  };
+  const deps = makeDeps(io);
 
   const emit = (payload: Record<string, unknown>) => void process.stdout.write(`${JSON.stringify(payload)}\n`);
 
@@ -76,6 +92,8 @@ async function execute(command: string, g: Globals, fn: (deps: Deps, io: Io) => 
 const VERSION = (
   JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
 ).version;
+
+const collect = (v: string, prev: string[]): string[] => [...prev, v];
 
 async function main(argv: string[]): Promise<void> {
   const program = new Command();
@@ -153,6 +171,57 @@ async function main(argv: string[]): Promise<void> {
         const c = await removeFile(deps, cwd, file);
         return { files: [], extra: { config: { files: c.files } } };
       }),
+    );
+
+  program
+    .command('run')
+    .description('envsync:<프로젝트>:<키> 참조를 실제 값으로 바꿔 명령을 실행합니다. 출력에 나온 값은 ***로 가립니다.')
+    .option('-e, --env <spec>', 'NAME=envsync:<프로젝트>:<키> 또는 envsync:<프로젝트>:<키> (여러 번 가능)', collect, [])
+    .option('--env-file <file>', '참조를 담은 KEY=값 파일 (여러 번 가능)', collect, [])
+    .option('--no-mask', '출력을 가리지 않고 그대로 연결 (사람이 직접 실행할 때만)')
+    .argument('<command...>', '실행할 명령과 인자. 명령의 옵션이 envsync 옵션으로 읽히지 않도록 반드시 -- 뒤에 적습니다')
+    .action(async (command: string[], o: { env: string[]; envFile: string[]; mask: boolean }) => {
+      const io = createTerminalIo({ json: false });
+      const deps = makeDeps(io);
+      try {
+        const { store } = await secretDeps(deps);
+        const prepared = await prepareRun(store, command, { env: o.env, envFiles: o.envFile }, process.env);
+        if (prepared.short.length > 0) {
+          io.warn(`[envsync] ${MIN_MASK}자보다 짧은 값은 출력에서 가리지 않습니다: ${prepared.short.join(', ')}`);
+        }
+        process.exitCode = await spawnMasked(prepared, { mask: o.mask });
+      } catch (e) {
+        const { code, message, hint, debug } = describeError(e, process.env.ENVSYNC_DEBUG === '1');
+        if (debug) io.warn(debug);
+        io.info(`[envsync] 오류(${code}): ${message}`);
+        if (hint) io.info(`[envsync] 힌트: ${hint}`);
+        process.exitCode = exitCodeFor(code);
+      }
+    });
+
+  const secret = program.command('secret').description('envsync:<프로젝트>:<키>로 참조하는 비밀값을 관리합니다. 값은 출력하지 않습니다.');
+
+  secret
+    .command('set <ref>')
+    .description('비밀값을 프로젝트의 @secrets 항목에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다.')
+    .option('--clipboard', '클립보드에서 값을 읽습니다')
+    .option('--placeholder', '빈 자리(KEY=)만 만들고, 값은 사용자가 Bitwarden에서 붙여넣습니다')
+    .action((ref: string, o: { clipboard?: boolean; placeholder?: boolean }) =>
+      execute('secret set', g(), async (deps) => secretSet(await secretDeps(deps), ref, { ...o, yes: !!g().yes })),
+    );
+
+  secret
+    .command('ls [project]')
+    .description('프로젝트별 비밀값 키 이름을 봅니다(값은 보여주지 않음).')
+    .action((project: string | undefined) =>
+      execute('secret ls', g(), async (deps) => ({ files: [], extra: { secrets: await secretList(await secretDeps(deps), project) } })),
+    );
+
+  secret
+    .command('import <project> <file>')
+    .description('KEY=값 파일의 값을 프로젝트의 @secrets 항목으로 옮깁니다(원본은 지우지 않음).')
+    .action((project: string, file: string) =>
+      execute('secret import', g(), async (deps) => secretImport(await secretDeps(deps), project, file, { yes: !!g().yes, cwd })),
     );
 
   try {
