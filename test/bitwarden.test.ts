@@ -183,6 +183,12 @@ test('attachments: create from a file path, download via --raw stdout, delete', 
   expect(r.calls[2].args).toEqual(['delete', 'attachment', 'A1', '--itemid', 'I1']);
 });
 
+test('deleteItem deletes permanently (no trash)', async () => {
+  const r = recordingRunner([{ stdout: '' }]);
+  await new BwCli(r.run, exe, 'T').deleteItem('I9');
+  expect(r.calls[0].args).toEqual(['delete', 'item', 'I9', '--permanent']);
+});
+
 test('findNote returns attachments when bw lists them', async () => {
   const r = recordingRunner([
     { stdout: '[{"id":"F1","name":"envsync"}]' },

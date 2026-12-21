@@ -136,4 +136,7 @@ export class BwCli {
     async deleteAttachment(itemId, attachmentId) {
         await this.bw(['delete', 'attachment', attachmentId, '--itemid', itemId]);
     }
+    async deleteItem(itemId) {
+        await this.bw(['delete', 'item', itemId, '--permanent']);
+    }
 }

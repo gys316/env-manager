@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { readClipboard } from '../src/clipboard.js';
+import { readClipboard, writeClipboard } from '../src/clipboard.js';
 import { recordingRunner } from './fakes.js';
 
 test('windows uses PowerShell Get-Clipboard and trims', async () => {
@@ -18,4 +18,20 @@ test('linux falls back through wl-paste, xclip, xsel', async () => {
 test('no tool at all -> MISSING_DEPENDENCY', async () => {
   const r = recordingRunner([{ code: 127 }]);
   await expect(readClipboard(r.run, 'darwin')).rejects.toMatchObject({ code: 'MISSING_DEPENDENCY' });
+});
+
+test('writeClipboard on Windows sends base64 over stdin so the console code page cannot break Korean', async () => {
+  const r = recordingRunner([{}]);
+  expect(await writeClipboard(r.run, '값-한글', 'win32')).toBe(true);
+  expect(r.calls[0].command).toBe('powershell.exe');
+  expect(r.calls[0].args.join(' ')).toContain('Set-Clipboard');
+  expect(r.calls[0].args.join(' ')).not.toContain('한글');
+  expect(Buffer.from(String(r.calls[0].input), 'base64').toString('utf8')).toBe('값-한글');
+});
+
+test('writeClipboard: macOS pbcopy with UTF-8 locale; Linux unsupported', async () => {
+  const r = recordingRunner([{}]);
+  expect(await writeClipboard(r.run, 'v', 'darwin')).toBe(true);
+  expect(r.calls[0]).toMatchObject({ command: 'pbcopy', env: { LANG: 'en_US.UTF-8' } });
+  expect(await writeClipboard(recordingRunner([]).run, 'v', 'linux')).toBe(false);
 });
