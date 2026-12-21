@@ -6,7 +6,7 @@ import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import type { Runner } from '../exec.js';
 import type { Io } from '../io.js';
-import { parseRef, SECRETS_FILE, type SecretListing, type SecretRef, type SecretStore } from '../secrets.js';
+import { parseRef, SECRETS_FILE, type SecretListing, type SecretRef, type SecretSource, type SecretStore } from '../secrets.js';
 
 export type SecretDeps = { store: SecretStore; io: Io; runner: Runner };
 
@@ -91,7 +91,7 @@ export async function secretSet(deps: SecretDeps, target: string, opts: SetOptio
   return { files: [file], extra: { ref: refText, item: res.item, result: res.status } };
 }
 
-export async function secretList(deps: SecretDeps, project?: string): Promise<SecretListing[]> {
+export async function secretList(deps: { store: Pick<SecretSource, 'list'>; io: Io }, project?: string): Promise<SecretListing[]> {
   const list = await deps.store.list(project);
   for (const l of list) {
     if (l.opaque) deps.io.info(`${l.project}  ${l.file}  (KEY=값 형식이 아님)`);

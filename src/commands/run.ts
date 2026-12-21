@@ -4,7 +4,7 @@ import crossSpawn from 'cross-spawn';
 import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import { Masker, MIN_MASK_LENGTH } from '../mask.js';
-import { findRefs, isKeyName, parseRef, replaceRefs, type SecretStore } from '../secrets.js';
+import { findRefs, isKeyName, parseRef, replaceRefs, type SecretSource } from '../secrets.js';
 
 export type RunOptions = {
   /** `NAME=값` 또는 참조만(`envsync:p:KEY`, 이름은 KEY). 값 안의 참조는 실제 값으로 바뀐다. */
@@ -16,8 +16,8 @@ export type RunOptions = {
 /** short: 너무 짧아 출력에서 가리지 못하는 값의 참조(값은 담지 않는다). */
 export type PreparedRun = { argv: string[]; env: Record<string, string>; secrets: string[]; refs: string[]; short: string[] };
 
-/** 자식에게 넘기지 않는 변수: 자식이 보관함 전체를 열 수 없게 한다. */
-const STRIPPED_ENV = ['BW_SESSION', 'ENVSYNC_BW_PASSWORD'];
+/** 자식에게 넘기지 않는 변수: 자식이 보관함 전체나 Secrets Manager의 다른 비밀값을 열 수 없게 한다. */
+const STRIPPED_ENV = ['BW_SESSION', 'ENVSYNC_BW_PASSWORD', 'BWS_ACCESS_TOKEN'];
 
 function parseAssignment(spec: string): [string, string] {
   const ref = parseRef(spec);
@@ -35,7 +35,7 @@ function parseAssignment(spec: string): [string, string] {
  * 값은 돌려주는 객체 안에만 있고 어디에도 출력하지 않는다.
  */
 export async function prepareRun(
-  store: SecretStore,
+  store: Pick<SecretSource, 'resolve'>,
   argv: string[],
   opts: RunOptions,
   baseEnv: NodeJS.ProcessEnv,

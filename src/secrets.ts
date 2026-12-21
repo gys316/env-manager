@@ -59,6 +59,13 @@ export type SecretEntry = { repo: string; file: string; item: string };
 
 export type SecretListing = { project: string; file: string; item: string; keys: string[]; empty: string[]; opaque?: true };
 
+/** 참조를 값으로 푸는 곳: Bitwarden 보관함(SecretStore) 또는 Secrets Manager(BwsSecretSource). */
+export interface SecretSource {
+  resolve(ref: SecretRef): Promise<string>;
+  /** 키 이름만 돌려준다(값 없음). */
+  list(project?: string): Promise<SecretListing[]>;
+}
+
 export type SetResult = {
   item: string;
   /** added/changed: 새로 쓰거나 바꿨다. unchanged: 같은 값이라 쓰지 않았다. placeholder: 빈 항목을 만들었다. exists: 이미 있어 그대로 뒀다. */
@@ -68,7 +75,7 @@ export type SetResult = {
 };
 
 /** Bitwarden의 envsync 노트에서 키 단위로 비밀값을 찾고 쓴다. 값은 오류 메시지나 결과에 넣지 않는다. */
-export class SecretStore {
+export class SecretStore implements SecretSource {
   private notes?: Note[];
   private parsed = new Map<string, Map<string, string> | null>();
 

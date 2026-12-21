@@ -19,7 +19,7 @@ description: "envsync:<프로젝트>:<키> 형식의 비밀값 참조를 쓰는 
 2. 참조를 실제 값으로 바꾼 파일(`.env` 등)을 만들지 않는다. 참조만 적은 파일(예: `.env.refs`)은 만들어도 되고 커밋해도 된다.
 3. 사용자가 채팅에 값을 직접 붙여넣었으면 쓰지 말고, `envsync-secret-new` 스킬로 등록하라고 안내한다(값이 이미 대화 기록에 남았으니 키를 바꾸는 것도 권한다).
 4. `--no-mask`는 쓰지 않는다(사람이 직접 터미널에서 쓰는 옵션).
-5. 마스터 비밀번호와 `BW_SESSION`을 요청하거나 받지 않고, `bw unlock`을 실행하지 않는다.
+5. 마스터 비밀번호와 `BW_SESSION`, `BWS_ACCESS_TOKEN`을 요청하거나 받지 않고, `bw unlock`을 실행하지 않는다. `BWS_ACCESS_TOKEN`을 출력하거나 `bws` 명령을 직접 실행해 값을 보지 않는다.
 
 ## 쓰는 법
 
@@ -39,7 +39,7 @@ envsync run --env-file .env.refs -- npm run dev
 ```
 
 - 현재 셸의 환경변수 값이 참조이면 그것도 바뀐다.
-- 자식 프로세스에는 `BW_SESSION`을 넘기지 않는다.
+- 자식 프로세스에는 `BW_SESSION`과 `BWS_ACCESS_TOKEN`을 넘기지 않는다.
 - 종료 코드는 실행한 명령의 것을 그대로 돌려준다. envsync 자체 오류는 stderr의 `[envsync] 오류(<코드>)` 줄로 알 수 있다.
 - 4자보다 짧은 값은 가리지 못한다고 경고가 나온다.
 
@@ -58,4 +58,18 @@ envsync run --env-file .env.refs -- npm run dev
 | `MISSING_DEPENDENCY` (7) | `bw`가 없다. `envsync` 스킬의 설치 흐름을 따른다. |
 | `USAGE` (2) | `--` 를 빠뜨렸거나 `-e` 형식이 틀렸다. 메시지대로 고친다. |
 
-클라우드 세션(사용자 PC가 아닌 곳)에서는 사용자의 Bitwarden에 접근할 수 없다. 그럴 때는 PC에서 실행해야 한다고 알린다.
+## 클라우드 세션 (Bitwarden Secrets Manager)
+
+사용자 PC가 아닌 곳(Claude Code 클라우드 세션, CI)에서는 개인 보관함을 열 수 없다. 대신 환경변수 `BWS_ACCESS_TOKEN`(Secrets Manager 머신 계정 토큰)이 있으면 envsync가 같은 참조를 `bws` CLI로 자동으로 푼다. 쓰는 법은 위와 똑같다.
+
+- 있는지 확인: `test -n "$BWS_ACCESS_TOKEN" && echo set` 처럼 **있는지만** 본다. 값을 출력하지 않는다.
+- 참조의 프로젝트는 Secrets Manager의 프로젝트 이름, 키는 비밀값 이름이다. 파일 자리(`envsync:p:file:KEY`)는 무시된다.
+- 읽기 전용이다. `secret set`/`secret import`는 `USAGE`로 멈춘다. 새 키는 사용자가 Bitwarden 웹 앱의 Secrets Manager에서 그 프로젝트에 추가해야 한다.
+
+| 상황 | 할 일 |
+|---|---|
+| `BWS_ACCESS_TOKEN`이 없음 | 사용자에게 안내한다: "Secrets Manager에서 머신 계정 토큰을 발급해 클라우드 환경 설정의 환경 변수 `BWS_ACCESS_TOKEN`에 넣고 새 세션을 시작하세요(README의 '클라우드·CI에서 쓰기'). 토큰은 채팅에 붙여넣지 마세요." |
+| `MISSING_DEPENDENCY` (7) | `bws`가 없다. README의 설정 스크립트로 설치하라고 안내한다. 이번 세션에서 바로 써야 하면 README의 `curl … unzip` 명령으로 설치해도 된다. |
+| `NOT_LOGGED_IN` (3) | 토큰이 틀렸거나 폐기되었다. 새 토큰을 환경 설정에 넣으라고 안내한다. |
+| `BW_ERROR` "서버에 연결하지 못했습니다" | 네트워크 허용 목록에 `identity.bitwarden.com`, `api.bitwarden.com`(EU는 `.eu`)을 추가하라고 안내한다. |
+| `SECRET_NOT_FOUND` (10) | Secrets Manager에 그 프로젝트·키가 없거나 머신 계정에 읽기 권한이 없다. `envsync secret ls --json`으로 보이는 프로젝트와 키를 확인하고 사용자에게 알린다. |
