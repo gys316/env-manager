@@ -391,6 +391,4 @@ npm run build
 ```
 
 - `src/`를 고친 뒤에는 `npm run build`로 `dist/`를 다시 만들어 함께 커밋하세요. GitHub tarball로 설치할 때는 빌드하지 않고 커밋된 `dist/`를 그대로 씁니다(CI가 `dist/`가 최신인지 검사합니다).
-- 릴리스는 CI가 합니다. `main`의 CI가 통과하면 [release 워크플로](.github/workflows/release.yml)가 마지막 `v*` 태그 이후 커밋 제목([Conventional Commits](https://www.conventionalcommits.org/ko/))으로 다음 버전을 정해 `package.json`과 문서의 설치 URL을 고친 커밋, `v<버전>` 태그, GitHub Release를 만듭니다.
-  - `feat:` → minor, `fix:` `perf:` `refactor:` `revert:` `build:` → patch, `feat!:`나 본문의 `BREAKING CHANGE:` → major(1.0.0 전에는 minor).
-  - `docs:` `ci:` `chore:` `test:`뿐이면 릴리스하지 않습니다. 원하는 단계로 바로 내려면 Actions의 release 워크플로를 **Run workflow**로 실행하세요.
+- 커밋 제목은 `feat:` `fix:` 같은 [Conventional Commits](https://www.conventionalcommits.org/ko/) 형식으로 씁니다. `main`의 CI가 통과하면 CI가 이 제목으로 버전을 올리고 태그와 GitHub Release를 만듭니다. 자세한 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요.
