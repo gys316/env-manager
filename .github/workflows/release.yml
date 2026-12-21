@@ -33,15 +33,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # ci 가 검사한 바로 그 커밋. 그 사이 main 이 움직였으면 아래 push 가 거절되고,
-          # 새 커밋의 ci 가 끝난 뒤 다시 실행된다.
+          # ci 가 검사한 바로 그 커밋.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+
+      # 예전 main 커밋의 ci 가 늦게 끝나도 실패로 남지 않게 건너뛴다.
+      # 최신 main 커밋의 ci 가 끝나면 그때 릴리스한다 (그 사이 커밋도 다 포함된다).
+      - name: Check this is the latest main commit
+        id: gate
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$(git rev-parse HEAD)" != "$latest" ]; then
+            echo "::notice::main 이 ${latest:0:7} 로 움직였으므로 이 커밋은 건너뜁니다."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          elif [ ! -f scripts/release.mjs ]; then
+            echo "::notice::scripts/release.mjs 가 없는 커밋이라 건너뜁니다."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@v4
+        if: steps.gate.outputs.go == 'true'
         with:
           node-version: 24
 
       - name: Decide next version and update files
+        if: steps.gate.outputs.go == 'true'
         id: next
         run: node scripts/release.mjs --bump "${{ inputs.bump || 'auto' }}"
 
