@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { BwCli } from './bitwarden.js';
 import { BwsCli, BwsSecretSource, secretsBackend } from './bws.js';
+import { checkLines, doctor } from './commands/doctor.js';
 import { addFile, removeFile } from './commands/files.js';
 import { init } from './commands/init.js';
 import { pull } from './commands/pull.js';
@@ -213,6 +214,34 @@ async function main(argv: string[]): Promise<void> {
         if (hint) io.info(`[envsync] 힌트: ${hint}`);
         process.exitCode = exitCodeFor(code);
       }
+    });
+
+  program
+    .command('doctor')
+    .description('실제 계정과 도구로 bw(로그인, 프리미엄 첨부), bws(Secrets Manager), 클립보드가 동작하는지 점검합니다. 첨부 점검은 임시 항목을 만들었다가 지웁니다.')
+    .option('--no-attachment', '첨부 점검(임시 항목 생성/삭제)을 건너뜁니다')
+    .option('--no-clipboard', '클립보드 점검을 건너뜁니다(Windows/macOS는 점검 중 클립보드를 잠깐 바꿨다가 되돌립니다)')
+    .action(async (o: { attachment: boolean; clipboard: boolean }) => {
+      const json = !!g().json;
+      const io = createTerminalIo({ json });
+      const deps = makeDeps(io);
+      const checks = await doctor(
+        {
+          runner: deps.runner,
+          io,
+          vault: deps.vault,
+          bw: resolveExecutable('bw'),
+          bws: resolveExecutable('bws'),
+          env: process.env,
+          platform: process.platform,
+          nodeVersion: process.version,
+        },
+        { attachment: o.attachment, clipboard: o.clipboard },
+      );
+      const failed = checks.find((c) => c.status === 'fail');
+      if (json) process.stdout.write(`${JSON.stringify({ ok: !failed, command: 'doctor', checks })}\n`);
+      else for (const line of checkLines(checks)) io.info(line);
+      process.exitCode = failed ? exitCodeFor(failed.code ?? 'UNEXPECTED') : 0;
     });
 
   const secret = program.command('secret').description('envsync:<프로젝트>:<키>로 참조하는 비밀값을 관리합니다. 값은 출력하지 않습니다.');

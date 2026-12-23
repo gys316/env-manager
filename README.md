@@ -105,6 +105,8 @@ bw --version
 sops --version --disable-version-check   # sops 모드를 쓸 때만
 ```
 
+`envsync doctor`를 실행하면 bw 로그인, 프리미엄 첨부, bws, 클립보드까지 실제로 되는지 한 번에 확인합니다.
+
 > [!TIP]
 > Windows에서 winget으로 설치한 직후 명령을 찾지 못하면 터미널을 새로 여세요.
 
@@ -205,6 +207,7 @@ envsync [옵션] <명령>
 | `status` | 파일별 동기화 상태를 보여 줍니다. |
 | `add <file>` | 관리할 파일을 추가합니다. |
 | `remove <file>` | 관리 목록에서 파일을 뺍니다. Bitwarden 항목과 `.gitignore`는 그대로 둡니다. |
+| `doctor [--no-attachment] [--no-clipboard]` | 실제 계정과 도구로 bw 로그인·동기화, 프리미엄 첨부(7000바이트 초과 파일), Secrets Manager(bws), 클립보드가 되는지 한 번에 점검하고, 실패하면 원인과 해결 방법을 보여 줍니다. 첨부 점검은 `envsync` 폴더에 임시 항목을 만들었다가 바로 영구 삭제하고, Windows·macOS 클립보드 점검은 클립보드를 잠깐 바꿨다가 원래 텍스트로 되돌립니다. |
 | `run [-e NAME=<참조>]... [--env-file <file>]... -- <명령>` | `envsync:<프로젝트>:<키>` 참조를 값으로 바꿔 명령을 실행하고, 출력에 나온 값은 `***`로 가립니다. [비밀값 참조](#비밀값-참조-envsync프로젝트키)를 보세요. |
 | `secret set <참조> [--clipboard \| --placeholder]` | 비밀값을 프로젝트의 `@secrets` 항목에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다. |
 | `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). `BWS_ACCESS_TOKEN`이 있으면 Secrets Manager의 프로젝트를 봅니다. |
@@ -243,6 +246,8 @@ envsync [옵션] <명령>
 ## 문제 해결
 
 오류가 나면 envsync는 `오류:`와 `힌트:` 줄로 원인과 해결 방법을 알려 줍니다. 자세한 정보가 필요하면 `ENVSYNC_DEBUG=1`을 설정하고 다시 실행하세요.
+
+무엇이 문제인지 모르겠으면 먼저 `envsync doctor`를 실행하세요. 항목별로 ✓(통과), !(경고), ✗(실패), -(건너뜀)과 함께 오류 코드와 해결 방법을 보여 줍니다. 실패가 있으면 첫 실패의 오류 코드에 맞는 종료 코드로 끝납니다.
 
 #### 보관함이 잠겨 있음 (`VAULT_LOCKED`, `NOT_LOGGED_IN`)
 

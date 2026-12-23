@@ -69,13 +69,27 @@ describe('cli', () => {
     const r = await run(['--help'], process.cwd());
     expect(r.code).toBe(0);
     const out = r.stdout.toString();
-    for (const c of ['init', 'push', 'pull', 'status', 'add', 'remove', 'run', 'secret']) expect(out).toContain(c);
+    for (const c of ['init', 'push', 'pull', 'status', 'add', 'remove', 'run', 'secret', 'doctor']) expect(out).toContain(c);
   });
 
   test('--version prints package version', async () => {
     const r = await run(['--version'], process.cwd());
     expect(r.code).toBe(0);
     expect(r.stdout.toString().trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  test('doctor --json without bw -> one JSON line, MISSING_DEPENDENCY exit 7', async () => {
+    const empty = await mkdtemp(path.join(tmpdir(), 'nopath-'));
+    const r = await spawnRunner(process.execPath, [cliPath, 'doctor', '--json', '--no-clipboard'], {
+      env: { PATH: empty, Path: empty, BWS_ACCESS_TOKEN: '' },
+    });
+    expect(r.code).toBe(7);
+    const lines = r.stdout.toString().trim().split('\n');
+    expect(lines).toHaveLength(1);
+    const out = JSON.parse(lines[0] as string);
+    expect(out).toMatchObject({ ok: false, command: 'doctor' });
+    expect(out.checks.find((c: { id: string }) => c.id === 'bw.cli')).toMatchObject({ status: 'fail', code: 'MISSING_DEPENDENCY' });
+    expect(out.checks.find((c: { id: string }) => c.id === 'clipboard')).toMatchObject({ status: 'skip' });
   });
 
   test('unknown command -> exit 2', async () => {
