@@ -55,6 +55,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 | `envsync init [--encrypt] [--repo <owner/repo>] --yes --json` | 초기화. 비밀번호가 필요할 수 있으므로 보통 사용자가 직접 실행하도록 안내한다 |
 | `envsync run -e NAME=envsync:<프로젝트>:<키> -- <명령>` | 참조를 값으로 바꿔 명령 실행, 출력의 값은 `***` (`envsync-secret-ref` 스킬) |
 | `envsync secret set/ls/import ... --json` | `@secrets` 항목의 비밀값 등록·키 이름 보기·파일 옮기기 (`envsync-secret-new`, `envsync-migrate` 스킬) |
+| `envsync secret rm envsync:<프로젝트>:<키> --json` | `@secrets` 항목에서 키 지우기. 되돌릴 수 없으므로 지울 키 이름을 보여주고 사용자 승인을 받은 뒤에만 `--yes`를 붙인다 |
 
 ## 종료 코드
 

@@ -27,12 +27,29 @@ describe('BwsCli', () => {
     const cli = new BwsCli(r.run, exe, '0.secret-token');
     expect(await cli.projects()).toEqual([{ id: 'p1', name: 'app' }]);
     expect(await cli.secrets()).toEqual([{ id: 's1', projectId: 'p1', key: 'K', value: 'v' }]);
-    expect(r.calls[0].args).toEqual(['project', 'list', '--output', 'json', '--color', 'no']);
-    expect(r.calls[1].args).toEqual(['secret', 'list', '--output', 'json', '--color', 'no']);
+    expect(r.calls[0].args).toEqual(['--output', 'json', '--color', 'no', 'project', 'list']);
+    expect(r.calls[1].args).toEqual(['--output', 'json', '--color', 'no', 'secret', 'list']);
     for (const c of r.calls) {
       expect(c.env?.BWS_ACCESS_TOKEN).toBe('0.secret-token');
       expect(c.args.join(' ')).not.toContain('secret-token');
     }
+  });
+
+  test('writes pass the value after -- or as --value=, never print it, and map permission errors', async () => {
+    const r = recordingRunner([{ stdout: '{}' }, { stdout: '{}' }, { stdout: '' }, { code: 1, stderr: 'Error: 403 Forbidden' }]);
+    const cli = new BwsCli(r.run, exe, 't');
+    await cli.createSecret('K', '-starts-with-dash', 'p1');
+    await cli.editSecretValue('s1', '--value-like');
+    await cli.deleteSecrets(['s1', 's2']);
+    expect(r.calls.map((c) => c.args.slice(4))).toEqual([
+      ['secret', 'create', '--', 'K', '-starts-with-dash', 'p1'],
+      ['secret', 'edit', 's1', '--value=--value-like'],
+      ['secret', 'delete', 's1', 's2'],
+    ]);
+    const err = await cli.createSecret('K', 'hunter2', 'p1').catch((e) => e);
+    expect(err.code).toBe('BW_ERROR');
+    expect(err.hint).toMatch(/쓰기/);
+    expect(`${err.message} ${err.hint}`).not.toContain('hunter2');
   });
 
   test('missing binary, missing token, bad token, other failures', async () => {
@@ -55,11 +72,26 @@ describe('BwsCli', () => {
 
 function source(projects: BwsProject[], secrets: BwsSecret[]) {
   let calls = 0;
+  const db = secrets.map((s) => ({ ...s }));
+  const writes: string[] = [];
+  let next = 100;
   const src = new BwsSecretSource({
     projects: async () => (calls++, projects),
-    secrets: async () => (calls++, secrets),
+    secrets: async () => (calls++, db.map((s) => ({ ...s }))),
+    createSecret: async (key, value, projectId) => {
+      writes.push(`create ${key} ${projectId}`);
+      db.push({ id: `s${next++}`, projectId, key, value });
+    },
+    editSecretValue: async (id, value) => {
+      writes.push(`edit ${id}`);
+      db.find((s) => s.id === id)!.value = value;
+    },
+    deleteSecrets: async (ids) => {
+      writes.push(`delete ${ids.join(' ')}`);
+      for (const id of ids) db.splice(db.findIndex((s) => s.id === id), 1);
+    },
   });
-  return { src, calls: () => calls };
+  return { src, calls: () => calls, db, writes };
 }
 
 const projects: BwsProject[] = [
@@ -122,5 +154,68 @@ describe('BwsSecretSource', () => {
     });
     expect(r.env.API_KEY).toBe('k-myapp');
     expect(r.env.BWS_ACCESS_TOKEN).toBeUndefined();
+  });
+});
+
+describe('BwsSecretSource writes', () => {
+  const never = async () => {
+    throw new Error('should not confirm');
+  };
+  const confirmFail = async () => {
+    throw new Error('confirm-called');
+  };
+
+  test('set creates a new secret, edits an existing one after confirm, and skips the same value', async () => {
+    const { src, writes } = source(projects, secrets);
+    expect(await src.set('myapp', 'NEW', 'n-value', never)).toEqual({ item: 'bws:myapp', status: 'added', alsoIn: [] });
+    expect(await src.resolve(ref('envsync:myapp:NEW'))).toBe('n-value');
+    expect(await src.set('myapp', 'NEW', 'n-value', never)).toMatchObject({ status: 'unchanged' });
+    await expect(src.set('myapp', 'API_KEY', 'other', confirmFail)).rejects.toThrow('confirm-called');
+    expect(await src.set('myapp', 'API_KEY', 'other', async () => {})).toMatchObject({ status: 'changed' });
+    expect(await src.resolve(ref('envsync:myapp:API_KEY'))).toBe('other');
+    expect(await src.set('myapp', 'BLANK', 'filled', never)).toMatchObject({ status: 'changed' });
+    expect(await src.set('env-manager', 'X', 'x-value', never)).toMatchObject({ item: 'bws:gys316/env-manager', status: 'added' });
+    expect(writes).toEqual(['create NEW p2', 'edit s2', 'edit s3', 'create X p1']);
+  });
+
+  test('placeholder creates an empty secret once; unknown project and duplicates are errors', async () => {
+    const { src, writes } = source(projects, secrets);
+    const r = await src.set('myapp', 'TOKEN', null, never);
+    expect(r).toMatchObject({ status: 'placeholder' });
+    expect(r.fillHint).toContain('Secrets Manager');
+    expect(await src.set('myapp', 'TOKEN', null, never)).toMatchObject({ status: 'exists' });
+    expect(writes).toEqual(['create TOKEN p2']);
+    expect((await src.set('nope', 'K', 'v', never).catch((e) => e)).code).toBe('SECRET_NOT_FOUND');
+    expect((await src.set('myapp', 'DUP', 'v', never).catch((e) => e)).code).toBe('AMBIGUOUS_REF');
+    expect((await src.set('myapp', '1BAD', 'v', never).catch((e) => e)).code).toBe('USAGE');
+  });
+
+  test('import reports added/changed/unchanged, confirms once with key names only, then writes', async () => {
+    const { src, writes } = source(projects, secrets);
+    const incoming = new Map([
+      ['API_KEY', 'k-myapp'],
+      ['BLANK', 'now-filled'],
+      ['FRESH', 'fresh-value'],
+    ]);
+    const seen: unknown[] = [];
+    const r = await src.import('myapp', incoming, async (d) => void seen.push(d));
+    expect(seen).toEqual([{ item: 'bws:myapp', added: ['FRESH'], changed: ['BLANK'] }]);
+    expect(r).toEqual({ item: 'bws:myapp', added: ['FRESH'], changed: ['BLANK'], unchanged: ['API_KEY'] });
+    expect(writes).toEqual(['create FRESH p2', 'edit s3']);
+    expect(await src.resolve(ref('envsync:myapp:FRESH'))).toBe('fresh-value');
+    expect(JSON.stringify(seen) + JSON.stringify(r)).not.toMatch(/fresh-value|now-filled/);
+    expect(await src.import('myapp', new Map([['API_KEY', 'k-myapp']]), confirmFail)).toMatchObject({ unchanged: ['API_KEY'] });
+    expect((await src.import('myapp', new Map([['DUP', 'z']]), confirmFail).catch((e) => e)).code).toBe('AMBIGUOUS_REF');
+  });
+
+  test('remove deletes every secret with that key after confirm', async () => {
+    const { src, writes, db } = source(projects, secrets);
+    await expect(src.remove('myapp', 'DUP', confirmFail)).rejects.toThrow('confirm-called');
+    expect(writes).toEqual([]);
+    expect(await src.remove('myapp', 'DUP', async () => {})).toEqual({ item: 'bws:myapp', alsoIn: [] });
+    expect(writes).toEqual(['delete s4 s5']);
+    expect(db.some((s) => s.key === 'DUP')).toBe(false);
+    expect((await src.remove('myapp', 'DUP', async () => {}).catch((e) => e)).code).toBe('SECRET_NOT_FOUND');
+    expect((await src.remove('nope', 'K', async () => {}).catch((e) => e)).code).toBe('SECRET_NOT_FOUND');
   });
 });

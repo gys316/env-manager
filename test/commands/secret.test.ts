@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { parseSetTarget, secretImport, secretList, secretSet, type SecretDeps } from '../../src/commands/secret.js';
+import { parseSetTarget, secretImport, secretList, secretRemove, secretSet, type SecretDeps } from '../../src/commands/secret.js';
 import type { Runner } from '../../src/exec.js';
 import { SecretStore } from '../../src/secrets.js';
 import { FakeVault, MemoryIo } from '../fakes.js';
@@ -12,7 +12,7 @@ const clip = (text: string): Runner => async () => ({ code: 0, stdout: Buffer.fr
 function deps(opts: { vault?: FakeVault; io?: MemoryIo; runner?: Runner } = {}): SecretDeps & { vault: FakeVault; io: MemoryIo } {
   const vault = opts.vault ?? new FakeVault();
   const io = opts.io ?? new MemoryIo({ interactive: false, json: true });
-  return { vault, io, store: new SecretStore(vault), runner: opts.runner ?? clip('') };
+  return { vault, io, store: new SecretStore(vault), runner: opts.runner ?? clip('') } as SecretDeps & { vault: FakeVault; io: MemoryIo; store: SecretStore };
 }
 
 describe('parseSetTarget', () => {
@@ -89,5 +89,52 @@ describe('secretImport / secretList', () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'envsync-imp-'));
     await writeFile(path.join(dir, 'k.txt'), 'just a key on its own line\n');
     await expect(secretImport(deps(), 'p', 'k.txt', { cwd: dir, yes: true })).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' });
+  });
+});
+
+describe('secretRemove', () => {
+  test('needs confirmation, then removes only that key from @secrets and never prints values', async () => {
+    const d = deps();
+    await d.vault.upsertNote('envsync:p:@secrets', 'A="alpha-secret"\nB="beta-secret"\n');
+    await expect(secretRemove(d, 'envsync:p:A', {})).rejects.toMatchObject({
+      code: 'CONFIRMATION_REQUIRED',
+      details: [{ path: '@secrets', removed: ['A'] }],
+    });
+    expect(d.vault.notes.get('envsync:p:@secrets')?.notes).toContain('alpha-secret');
+    const r = await secretRemove(d, 'p:A', { yes: true });
+    expect(r.files).toEqual([{ path: '@secrets', status: 'pushed', removed: ['A'] }]);
+    expect(r.extra).toMatchObject({ ref: 'envsync:p:A', item: 'envsync:p:@secrets', result: 'removed' });
+    const notes = d.vault.notes.get('envsync:p:@secrets')?.notes ?? '';
+    expect(notes).not.toContain('alpha-secret');
+    expect(notes).toContain('B="beta-secret"');
+    expect(JSON.stringify(r) + d.io.messages.join('\n')).not.toMatch(/alpha-secret|beta-secret/);
+  });
+
+  test('interactive confirm; declining keeps the key', async () => {
+    const io = new MemoryIo({ interactive: true, confirmAnswer: false });
+    const d = deps({ io });
+    await d.vault.upsertNote('envsync:p:@secrets', 'A="x1234"\n');
+    await expect(secretRemove(d, 'p:A', {})).rejects.toMatchObject({ code: 'USAGE' });
+    expect(d.vault.notes.get('envsync:p:@secrets')?.notes).toContain('A=');
+    io.confirmAnswer = true;
+    await secretRemove(d, 'p:A', {});
+    expect(d.vault.notes.get('envsync:p:@secrets')?.notes).not.toContain('A=');
+  });
+
+  test('missing key is SECRET_NOT_FOUND; a key only in a repo file is left alone', async () => {
+    const d = deps();
+    await d.vault.upsertNote('envsync:o/app:.env', 'ONLY_IN_FILE=v1234\nBOTH=f1234\n');
+    await d.vault.upsertNote('envsync:o/app:@secrets', 'BOTH="s1234"\n');
+    await expect(secretRemove(d, 'app:NOPE', { yes: true })).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+    await expect(secretRemove(d, 'app:ONLY_IN_FILE', { yes: true })).rejects.toMatchObject({ code: 'USAGE', message: expect.stringContaining('.env') });
+    expect(d.vault.notes.get('envsync:o/app:.env')?.notes).toContain('ONLY_IN_FILE');
+    await secretRemove(d, 'app:BOTH', { yes: true });
+    expect(d.io.messages.join('\n')).toMatch(/\.env/);
+    expect(await d.store.resolve({ text: 'envsync:app:BOTH', project: 'app', key: 'BOTH' })).toBe('f1234');
+  });
+
+  test('rejects repo-file targets and bad key names', async () => {
+    await expect(secretRemove(deps(), 'p:.env:K', { yes: true })).rejects.toThrow(/secret rm/);
+    await expect(secretRemove(deps(), 'p:1BAD', { yes: true })).rejects.toMatchObject({ code: 'USAGE' });
   });
 });
