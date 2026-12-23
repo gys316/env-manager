@@ -9,7 +9,7 @@ description: "아직 envsync(Bitwarden)에 없는 비밀번호·API 키를 사�
 
 등록한 값은 Bitwarden의 envsync 폴더에 있는 `envsync:<프로젝트>:@secrets` 보안 노트에 `KEY="값"` 줄로 저장된다. 프로젝트가 이미 envsync로 관리하는 레포면 그 레포 이름(`owner/repo`)으로, 아니면 사용자가 정한 이름 그대로 저장된다.
 
-> **클라우드 세션(`BWS_ACCESS_TOKEN`이 있는 곳)에서는** `secret set`을 쓸 수 없다. 사용자에게 "Bitwarden 웹 앱의 Secrets Manager에서 `<프로젝트>` 프로젝트에 이름이 `<키>`인 비밀값을 추가하세요(머신 계정에 그 프로젝트 읽기 권한이 있어야 합니다)"라고 안내하고, 추가했다고 하면 `envsync secret ls <프로젝트> --json`으로 확인한다.
+> **클라우드 세션(`BWS_ACCESS_TOKEN`이 있는 곳)에서는** 값이 Secrets Manager의 `<프로젝트>` 프로젝트에 비밀값으로 저장된다. 클립보드와 터미널 입력은 쓸 수 없으니 아래 **C(빈 자리)**만 쓴다: `envsync secret set envsync:<프로젝트>:<키> --placeholder --json`을 실행한 뒤 사용자에게 "Bitwarden 웹 앱의 Secrets Manager에서 `<프로젝트>` 프로젝트의 `<키>` 비밀값을 열어 값을 붙여넣고 저장하세요"라고 안내한다. 머신 계정에 쓰기 권한이 없어 `BW_ERROR`가 나거나 프로젝트가 없어 `SECRET_NOT_FOUND`가 나면, 사용자에게 웹 앱에서 프로젝트를 만들고(또는 비밀값을 직접 추가하고) 머신 계정에 읽기, 쓰기 권한을 주라고 안내한다. 추가했다고 하면 `envsync secret ls <프로젝트> --json`으로 확인한다.
 
 ## 1. 이름 정하기
 

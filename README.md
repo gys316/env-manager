@@ -105,6 +105,8 @@ bw --version
 sops --version --disable-version-check   # sops 모드를 쓸 때만
 ```
 
+`envsync doctor`를 실행하면 bw 로그인, 프리미엄 첨부, bws, 클립보드까지 실제로 되는지 한 번에 확인합니다.
+
 > [!TIP]
 > Windows에서 winget으로 설치한 직후 명령을 찾지 못하면 터미널을 새로 여세요.
 
@@ -205,10 +207,12 @@ envsync [옵션] <명령>
 | `status` | 파일별 동기화 상태를 보여 줍니다. |
 | `add <file>` | 관리할 파일을 추가합니다. |
 | `remove <file>` | 관리 목록에서 파일을 뺍니다. Bitwarden 항목과 `.gitignore`는 그대로 둡니다. |
+| `doctor [--no-attachment] [--no-clipboard]` | 실제 계정과 도구로 bw 로그인·동기화, 프리미엄 첨부(7000바이트 초과 파일), Secrets Manager(bws), 클립보드가 되는지 한 번에 점검하고, 실패하면 원인과 해결 방법을 보여 줍니다. 첨부 점검은 `envsync` 폴더에 임시 항목을 만들었다가 바로 영구 삭제하고, Windows·macOS 클립보드 점검은 클립보드를 잠깐 바꿨다가 원래 텍스트로 되돌립니다. |
 | `run [-e NAME=<참조>]... [--env-file <file>]... -- <명령>` | `envsync:<프로젝트>:<키>` 참조를 값으로 바꿔 명령을 실행하고, 출력에 나온 값은 `***`로 가립니다. [비밀값 참조](#비밀값-참조-envsync프로젝트키)를 보세요. |
 | `secret set <참조> [--clipboard \| --placeholder]` | 비밀값을 프로젝트의 `@secrets` 항목에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다. |
 | `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). `BWS_ACCESS_TOKEN`이 있으면 Secrets Manager의 프로젝트를 봅니다. |
 | `secret import <프로젝트> <file>` | `KEY=값` 파일의 값을 `@secrets` 항목으로 옮깁니다. 원본은 지우지 않습니다. |
+| `secret rm <참조>` | `@secrets` 항목에서 키를 지웁니다. 확인을 받고, 비대화형이면 `--yes`가 필요합니다. 레포 파일(`.env` 등)에 있는 키는 지우지 않습니다. |
 | `unlock [--shell bash\|zsh\|fish\|pwsh\|cmd]` | 마스터 비밀번호를 한 번 묻고, 셸에 `BW_SESSION`을 설정하는 한 줄을 출력합니다. `eval "$(envsync unlock)"`(PowerShell: `envsync unlock \| Invoke-Expression`)로 실행하면 그 셸에서는 다시 묻지 않습니다. 이미 잠금이 풀려 있으면 묻지 않습니다. 토큰은 파일에 저장하지 않습니다. |
 | `lock [--shell ...]` | `bw lock`으로 세션 토큰을 무효로 만들고, `BW_SESSION`을 지우는 줄을 출력합니다(`eval "$(envsync lock)"`). |
 
@@ -245,6 +249,8 @@ envsync [옵션] <명령>
 ## 문제 해결
 
 오류가 나면 envsync는 `오류:`와 `힌트:` 줄로 원인과 해결 방법을 알려 줍니다. 자세한 정보가 필요하면 `ENVSYNC_DEBUG=1`을 설정하고 다시 실행하세요.
+
+무엇이 문제인지 모르겠으면 먼저 `envsync doctor`를 실행하세요. 항목별로 ✓(통과), !(경고), ✗(실패), -(건너뜀)과 함께 오류 코드와 해결 방법을 보여 줍니다. 실패가 있으면 첫 실패의 오류 코드에 맞는 종료 코드로 끝납니다.
 
 #### 보관함이 잠겨 있음 (`VAULT_LOCKED`, `NOT_LOGGED_IN`)
 
@@ -342,6 +348,7 @@ envsync secret set envsync:myapp:OPENAI_API_KEY               # 화면에 표시
 envsync secret set envsync:myapp:OPENAI_API_KEY --clipboard   # 클립보드에서 읽기(에이전트가 실행해도 값이 보이지 않음)
 envsync secret set envsync:myapp:OPENAI_API_KEY --placeholder # 빈 자리만 만들고 Bitwarden 앱에서 붙여넣기
 envsync secret ls myapp                                       # 키 이름 확인
+envsync secret rm envsync:myapp:OPENAI_API_KEY                # 키 지우기(확인 후)
 ```
 
 이미 다른 값이 있으면 덮어쓰기 전에 확인합니다(`--json`에서는 `CONFIRMATION_REQUIRED`, 승인 후 `--yes`).
@@ -356,14 +363,15 @@ Claude Code 클라우드 세션처럼 사용자 PC가 아닌 곳에서는 개인
 
 - 토큰은 머신 계정에 권한을 준 프로젝트만 읽을 수 있습니다. 새어 나가도 그 프로젝트의 키만 노출되고, 웹 앱에서 바로 폐기할 수 있습니다.
 - envsync는 토큰을 명령줄이 아닌 환경변수로만 `bws`에 넘기고, `envsync run`의 자식 프로세스에는 `BWS_ACCESS_TOKEN`을 넘기지 않습니다.
-- 읽기 전용입니다. `secret ls`와 `run`만 되고, `secret set`/`secret import`는 `USAGE` 오류로 멈춥니다. 값은 웹 앱에서 등록하세요.
+- `secret set`/`secret import`/`secret rm`도 Secrets Manager에 씁니다. 머신 계정에 그 프로젝트의 *읽기, 쓰기* 권한이 있어야 하고(읽기 권한만 있으면 `BW_ERROR`), 프로젝트는 웹 앱에서 미리 만들어 둬야 합니다(envsync가 만들지 않음).
+- `bws`는 값을 명령줄 인자로만 받습니다. 그래서 `secret set`/`import`가 `bws`를 실행하는 짧은 동안 같은 PC의 다른 사용자가 프로세스 목록에서 값을 볼 수 있습니다. 혼자 쓰는 클라우드 컨테이너나 CI에서는 문제가 되지 않지만, 여러 사람이 쓰는 서버에서는 웹 앱에서 등록하세요.
 
 **1. Secrets Manager 준비** (Bitwarden 웹 앱, 한 번만)
 
 1. Bitwarden 조직을 만들고 Secrets Manager를 켭니다(개인용 무료 플랜이 있습니다).
 2. **프로젝트**를 만듭니다. 이름이 참조의 프로젝트 자리입니다. 예: `myapp`이면 `envsync:myapp:<키>`. 레포 이름(`gys316/app`)으로 만들면 `envsync:app:<키>`처럼 짧은 이름으로도 찾습니다.
 3. 그 프로젝트에 **비밀값**을 추가합니다. 비밀값 이름(Name)이 키입니다. 예: `OPENAI_API_KEY`.
-4. **머신 계정**을 만들고 그 프로젝트에 *읽기* 권한을 준 뒤 **액세스 토큰**을 발급합니다. 토큰은 한 번만 보이니 바로 다음 단계에 넣으세요.
+4. **머신 계정**을 만들고 그 프로젝트에 *읽기* 권한(값도 envsync로 등록하려면 *읽기, 쓰기*)을 준 뒤 **액세스 토큰**을 발급합니다. 토큰은 한 번만 보이니 바로 다음 단계에 넣으세요.
 
 **2. 클라우드 환경 설정** (Claude Code on the web의 환경 설정)
 
@@ -383,6 +391,7 @@ npm i -g https://github.com/gys316/env-manager/archive/refs/heads/main.tar.gz
 ```bash
 envsync secret ls --json                              # 토큰으로 읽을 수 있는 프로젝트와 키 이름
 envsync run -e envsync:myapp:OPENAI_API_KEY -- npm test
+envsync secret set envsync:myapp:NEW_KEY --placeholder --json   # 빈 비밀값을 만들고 웹 앱에서 값 붙여넣기
 ```
 
 - 백엔드 선택: `ENVSYNC_SECRETS_BACKEND`(`bw` 또는 `bws`)가 있으면 그대로, 없으면 `BWS_ACCESS_TOKEN`이 있을 때 `bws`, 아니면 개인 보관함(`bw`)을 씁니다. PC에 둘 다 있으면서 개인 보관함을 쓰려면 `ENVSYNC_SECRETS_BACKEND=bw`.

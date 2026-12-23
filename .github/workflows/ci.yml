@@ -1,8 +1,17 @@
 name: ci
 
+# push 는 main 에서만 돌린다. 다른 브랜치는 pull_request 로 한 번만 검사한다.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# 같은 PR(또는 같은 브랜치)에 새 커밋이 오면 이전 실행은 취소한다.
+# main 에서 취소된 예전 실행은 release 를 부르지 않고, 최신 커밋의 실행이 릴리스를 맡는다.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -10,31 +19,45 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS 러너는 대기가 길어서 Node 24 한 개만 돌린다.
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24]
+        include:
+          - os: macos-latest
+            node: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
       - run: npm ci
       - name: Configure git identity (tests commit in temp repos)
         run: git config --global user.email ci@example.com && git config --global user.name ci
-      - name: Install sops (ubuntu)
-        if: runner.os == 'Linux'
+      # sops 는 brew/choco 대신 릴리스 바이너리를 바로 받는다 (brew update, choco 설치가 몇 분씩 걸린다).
+      - name: Install sops (linux / macos)
+        if: runner.os != 'Windows'
         continue-on-error: true
+        shell: bash
         run: |
-          curl -fsSL -o sops https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.linux.amd64
-          chmod +x sops
-          sudo mv sops /usr/local/bin/sops
-      - name: Install sops (macos)
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        run: brew install sops
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64) asset=linux.amd64 ;;
+            Linux-ARM64) asset=linux.arm64 ;;
+            macOS-ARM64) asset=darwin.arm64 ;;
+            macOS-X64) asset=darwin.amd64 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/sops" "https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.${asset}"
+          chmod +x "$RUNNER_TEMP/bin/sops"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Install sops (windows)
         if: runner.os == 'Windows'
         continue-on-error: true
-        run: choco install sops -y
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/sops.exe" https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.exe
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: npm run build
       - name: dist is up to date (installs from GitHub use the committed dist/)
         run: git diff --exit-code -- dist

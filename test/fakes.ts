@@ -120,6 +120,13 @@ export class FakeVault implements Vault {
     this.blobs.delete(attachmentId);
     note.revisionDate = `rev-${++this.seq}`;
   }
+
+  async deleteItem(itemId: string): Promise<void> {
+    this.calls.push('deleteItem');
+    const note = this.byId(itemId);
+    for (const a of note.attachments ?? []) this.blobs.delete(a.id);
+    this.notes.delete(note.name);
+  }
 }
 
 /** 암호문 = "FAKE:<format>:<base64(평문)>". lossy 형식은 복호화 때 끝 줄바꿈 하나를 잃는다. */

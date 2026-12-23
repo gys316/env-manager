@@ -64,7 +64,7 @@ envsync run --env-file .env.refs -- npm run dev
 
 - 있는지 확인: `test -n "$BWS_ACCESS_TOKEN" && echo set` 처럼 **있는지만** 본다. 값을 출력하지 않는다.
 - 참조의 프로젝트는 Secrets Manager의 프로젝트 이름, 키는 비밀값 이름이다. 파일 자리(`envsync:p:file:KEY`)는 무시된다.
-- 읽기 전용이다. `secret set`/`secret import`는 `USAGE`로 멈춘다. 새 키는 사용자가 Bitwarden 웹 앱의 Secrets Manager에서 그 프로젝트에 추가해야 한다.
+- 새 키는 `envsync-secret-new` 스킬의 빈 자리(`--placeholder`) 방법으로 만든다. 머신 계정에 그 프로젝트의 쓰기 권한이 있어야 한다. 값은 사용자가 웹 앱에서 붙여넣는다.
 
 | 상황 | 할 일 |
 |---|---|

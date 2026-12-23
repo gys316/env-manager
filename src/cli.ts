@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { BwCli } from './bitwarden.js';
 import { BwsCli, BwsSecretSource, secretsBackend } from './bws.js';
+import { checkLines, doctor } from './commands/doctor.js';
 import { addFile, removeFile } from './commands/files.js';
 import { init } from './commands/init.js';
 import { pull } from './commands/pull.js';
 import { push } from './commands/push.js';
 import { prepareRun, spawnMasked } from './commands/run.js';
-import { secretImport, secretList, secretSet, type SecretDeps } from './commands/secret.js';
+import { secretImport, secretList, secretRemove, secretSet, type SecretDeps } from './commands/secret.js';
 import { status } from './commands/status.js';
 import { detectShell, lock, parseShell, unlock, usageLine, type Shell } from './commands/unlock.js';
 import { createContext, type Deps, type FileResult } from './context.js';
@@ -50,27 +51,21 @@ function makeDeps(io: Io): Deps {
   };
 }
 
-/** 비밀값 명령은 레포 밖에서도 쓴다. 잠금 해제 후 최신 상태로 동기화한다. 쓰기는 개인 보관함(bw)에만 한다. */
-async function secretDeps(deps: Deps): Promise<SecretDeps> {
+/**
+ * 비밀값을 읽고 쓰는 곳. BWS_ACCESS_TOKEN이 있으면(또는 ENVSYNC_SECRETS_BACKEND=bws) Secrets Manager,
+ * 아니면 개인 보관함. 비밀값 명령은 레포 밖에서도 쓴다. 개인 보관함은 잠금 해제 후 최신 상태로 동기화한다.
+ */
+async function secretDeps(deps: Deps): Promise<SecretDeps & { store: SecretSource }> {
   if (secretsBackend(process.env) === 'bws') {
-    throw new EnvsyncError(
-      'USAGE',
-      'Secrets Manager(bws) 모드에서는 비밀값을 읽기만 합니다.',
-      '값은 Bitwarden 웹 앱의 Secrets Manager에서 등록하세요. 개인 보관함에 쓰려면 ENVSYNC_SECRETS_BACKEND=bw 로 실행하세요.',
-    );
+    const store = new BwsSecretSource(new BwsCli(deps.runner, resolveExecutable('bws'), process.env.BWS_ACCESS_TOKEN || undefined));
+    return { store, io: deps.io, runner: deps.runner };
   }
   await ensureUnlocked(deps.vault, deps.io);
   await deps.vault.sync();
   return { store: new SecretStore(deps.vault), io: deps.io, runner: deps.runner };
 }
 
-/** 참조를 읽을 곳. BWS_ACCESS_TOKEN이 있으면(또는 ENVSYNC_SECRETS_BACKEND=bws) Secrets Manager, 아니면 개인 보관함. */
-async function secretSource(deps: Deps): Promise<SecretSource> {
-  if (secretsBackend(process.env) === 'bws') {
-    return new BwsSecretSource(new BwsCli(deps.runner, resolveExecutable('bws'), process.env.BWS_ACCESS_TOKEN || undefined));
-  }
-  return (await secretDeps(deps)).store;
-}
+const secretSource = async (deps: Deps): Promise<SecretSource> => (await secretDeps(deps)).store;
 
 async function execute(command: string, g: Globals, fn: (deps: Deps, io: Io) => Promise<Outcome>): Promise<void> {
   const json = !!g.json;
@@ -264,11 +259,39 @@ async function main(argv: string[]): Promise<void> {
       })(),
     );
 
+  program
+    .command('doctor')
+    .description('실제 계정과 도구로 bw(로그인, 프리미엄 첨부), bws(Secrets Manager), 클립보드가 동작하는지 점검합니다. 첨부 점검은 임시 항목을 만들었다가 지웁니다.')
+    .option('--no-attachment', '첨부 점검(임시 항목 생성/삭제)을 건너뜁니다')
+    .option('--no-clipboard', '클립보드 점검을 건너뜁니다(Windows/macOS는 점검 중 클립보드를 잠깐 바꿨다가 되돌립니다)')
+    .action(async (o: { attachment: boolean; clipboard: boolean }) => {
+      const json = !!g().json;
+      const io = createTerminalIo({ json });
+      const deps = makeDeps(io);
+      const checks = await doctor(
+        {
+          runner: deps.runner,
+          io,
+          vault: deps.vault,
+          bw: resolveExecutable('bw'),
+          bws: resolveExecutable('bws'),
+          env: process.env,
+          platform: process.platform,
+          nodeVersion: process.version,
+        },
+        { attachment: o.attachment, clipboard: o.clipboard },
+      );
+      const failed = checks.find((c) => c.status === 'fail');
+      if (json) process.stdout.write(`${JSON.stringify({ ok: !failed, command: 'doctor', checks })}\n`);
+      else for (const line of checkLines(checks)) io.info(line);
+      process.exitCode = failed ? exitCodeFor(failed.code ?? 'UNEXPECTED') : 0;
+    });
+
   const secret = program.command('secret').description('envsync:<프로젝트>:<키>로 참조하는 비밀값을 관리합니다. 값은 출력하지 않습니다.');
 
   secret
     .command('set <ref>')
-    .description('비밀값을 프로젝트의 @secrets 항목에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다.')
+    .description('비밀값을 프로젝트의 @secrets 항목(bws면 Secrets Manager 프로젝트)에 저장합니다. 기본은 화면에 표시하지 않고 입력받습니다.')
     .option('--clipboard', '클립보드에서 값을 읽습니다')
     .option('--placeholder', '빈 자리(KEY=)만 만들고, 값은 사용자가 Bitwarden에서 붙여넣습니다')
     .action((ref: string, o: { clipboard?: boolean; placeholder?: boolean }) =>
@@ -288,6 +311,12 @@ async function main(argv: string[]): Promise<void> {
     .action((project: string, file: string) =>
       execute('secret import', g(), async (deps) => secretImport(await secretDeps(deps), project, file, { yes: !!g().yes, cwd })),
     );
+
+  secret
+    .command('rm <ref>')
+    .alias('remove')
+    .description('프로젝트의 @secrets 항목에서 키를 지웁니다. 지우기 전에 확인받습니다(비대화형이면 --yes).')
+    .action((ref: string) => execute('secret rm', g(), async (deps) => secretRemove(await secretDeps(deps), ref, { yes: !!g().yes })));
 
   try {
     await program.parseAsync(argv, { from: 'node' });

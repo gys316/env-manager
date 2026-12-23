@@ -22,6 +22,8 @@ export interface Vault {
   addAttachment(itemId: string, filePath: string): Promise<Note>;
   getAttachment(itemId: string, attachmentId: string): Promise<Buffer>;
   deleteAttachment(itemId: string, attachmentId: string): Promise<void>;
+  /** 항목을 휴지통을 거치지 않고 지운다(envsync doctor의 임시 항목 정리용). */
+  deleteItem(itemId: string): Promise<void>;
 }
 
 const FOLDER_NAME = 'envsync';
@@ -186,5 +188,9 @@ export class BwCli implements Vault {
 
   async deleteAttachment(itemId: string, attachmentId: string): Promise<void> {
     await this.bw(['delete', 'attachment', attachmentId, '--itemid', itemId]);
+  }
+
+  async deleteItem(itemId: string): Promise<void> {
+    await this.bw(['delete', 'item', itemId, '--permanent']);
   }
 }
