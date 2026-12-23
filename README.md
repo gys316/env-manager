@@ -32,7 +32,7 @@ git에 올릴 수 없는 비밀값 파일을, 새 PC에서도 `envsync pull` 한
 ```bash
 # 1. 설치 (Node.js 22.12 이상, Bitwarden CLI 필요)
 npm i -g @bitwarden/cli
-npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz
+npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.2.0.tar.gz
 
 # 2. 지금 PC에서 올리기 (레포 폴더에서)
 bw login
@@ -71,7 +71,7 @@ npm i -g @bitwarden/cli                  # 어느 OS든
 ### 2. envsync
 
 ```bash
-npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.1.0.tar.gz
+npm i -g https://github.com/gys316/env-manager/archive/refs/tags/v0.2.0.tar.gz
 ```
 
 새 버전은 [Releases](https://github.com/gys316/env-manager/releases)에서 확인하고 URL의 버전만 바꿔 다시 설치하세요.
