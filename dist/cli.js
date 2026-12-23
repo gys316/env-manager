@@ -11,8 +11,9 @@ import { push } from './commands/push.js';
 import { prepareRun, spawnMasked } from './commands/run.js';
 import { secretImport, secretList, secretRemove, secretSet } from './commands/secret.js';
 import { status } from './commands/status.js';
+import { detectShell, lock, parseShell, unlock, usageLine } from './commands/unlock.js';
 import { createContext } from './context.js';
-import { describeError, exitCodeFor } from './errors.js';
+import { describeError, EnvsyncError, exitCodeFor } from './errors.js';
 import { MIN_MASK_LENGTH as MIN_MASK } from './mask.js';
 import { resolveExecutable, spawnRunner } from './exec.js';
 import { createTerminalIo } from './io.js';
@@ -183,6 +184,52 @@ async function main(argv) {
             process.exitCode = exitCodeFor(code);
         }
     });
+    /** unlock/lock: stdout에는 셸이 실행할 한 줄만 쓰고, 안내와 오류는 stderr로 보낸다. */
+    const shellCommand = (name, o, fn) => async () => {
+        const io = createTerminalIo({ json: false });
+        try {
+            if (g().json)
+                throw new EnvsyncError('USAGE', `${name}은 --json을 지원하지 않습니다.`);
+            const sh = o.shell ? parseShell(o.shell) : detectShell(process.env, process.platform);
+            await fn(makeDeps(io), sh);
+            process.exitCode = 0;
+        }
+        catch (e) {
+            const { code, message, hint, debug } = describeError(e, process.env.ENVSYNC_DEBUG === '1');
+            if (debug)
+                io.warn(debug);
+            io.info(`오류: ${message}`);
+            if (hint)
+                io.info(`힌트: ${hint}`);
+            process.exitCode = exitCodeFor(code);
+        }
+    };
+    program
+        .command('unlock')
+        .description('Bitwarden 잠금을 풀고 셸에 BW_SESSION을 설정하는 줄을 출력합니다. eval "$(envsync unlock)" 또는 envsync unlock | Invoke-Expression 로 씁니다.')
+        .option('--shell <shell>', '출력할 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
+        .action((o) => shellCommand('unlock', o, async (deps, sh) => {
+        // 그냥 실행하면 토큰이 화면에 찍히고 셸에는 설정되지 않는다. 쓰는 법만 알려 준다.
+        if (process.stdout.isTTY) {
+            throw new EnvsyncError('USAGE', '출력을 셸이 실행해야 BW_SESSION이 설정됩니다.', usageLine(sh, 'unlock'));
+        }
+        process.stdout.write(`${await unlock(deps.vault, deps.io, sh)}\n`);
+        deps.io.info('Bitwarden 잠금을 풀었습니다. 이 셸에서는 envsync가 비밀번호를 묻지 않습니다. 끝나면 envsync lock');
+    })());
+    program
+        .command('lock')
+        .description('Bitwarden을 잠그고(세션 토큰 무효화) 셸에서 BW_SESSION을 지우는 줄을 출력합니다.')
+        .option('--shell <shell>', '출력할 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
+        .action((o) => shellCommand('lock', o, async (deps, sh) => {
+        const line = await lock(deps.vault, sh);
+        if (process.stdout.isTTY) {
+            deps.io.info(`Bitwarden을 잠갔습니다. 셸의 BW_SESSION 변수까지 지우려면: ${usageLine(sh, 'lock')}`);
+        }
+        else {
+            process.stdout.write(`${line}\n`);
+            deps.io.info('Bitwarden을 잠갔습니다.');
+        }
+    })());
     program
         .command('doctor')
         .description('실제 계정과 도구로 bw(로그인, 프리미엄 첨부), bws(Secrets Manager), 클립보드가 동작하는지 점검합니다. 첨부 점검은 임시 항목을 만들었다가 지웁니다.')

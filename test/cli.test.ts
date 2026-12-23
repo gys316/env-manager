@@ -111,6 +111,7 @@ const items = JSON.parse(fs.readFileSync(db, 'utf8'));
 const out = (v) => process.stdout.write(JSON.stringify(v));
 const stdin = () => JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));
 if (a[0] === 'status') out({ status: process.env.BW_SESSION ? 'unlocked' : 'locked' });
+else if (a[0] === 'lock') {}
 else if (a[0] === 'sync') {}
 else if (a[0] === 'list' && a[1] === 'folders') out([{ id: 'F', name: 'envsync' }]);
 else if (a[0] === 'list' && a[1] === 'items') out(items.filter((i) => i.name.includes(a[a.indexOf('--search') + 1])));
@@ -146,6 +147,29 @@ else { process.stderr.write('unsupported'); process.exit(1); }
       const { env } = await fakeBw([]);
       const r = await spawnRunner(process.execPath, [cliPath, 'run', '--', 'true'], { env: { ...env, BW_SESSION: '' } });
       expect(r.code).toBe(4);
+    });
+
+    test('unlock reuses a valid BW_SESSION and prints only the export line on stdout', async () => {
+      const { env } = await fakeBw([]);
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--shell', 'bash'], { env });
+      expect(r.code).toBe(0);
+      expect(r.stdout.toString()).toBe("export BW_SESSION='sess'\n");
+      const ps = await spawnRunner(process.execPath, [cliPath, 'unlock', '--shell', 'pwsh'], { env });
+      expect(ps.stdout.toString()).toBe("$env:BW_SESSION = 'sess'\n");
+    });
+
+    test('unlock when locked and non-interactive -> VAULT_LOCKED, nothing on stdout', async () => {
+      const { env } = await fakeBw([]);
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: { ...env, BW_SESSION: '' } });
+      expect(r.code).toBe(4);
+      expect(r.stdout.toString()).toBe('');
+    });
+
+    test('lock prints the unset line', async () => {
+      const { env } = await fakeBw([]);
+      const r = await spawnRunner(process.execPath, [cliPath, 'lock', '--shell', 'fish'], { env });
+      expect(r.code).toBe(0);
+      expect(r.stdout.toString()).toBe('set -e BW_SESSION\n');
     });
 
     test('secret set --placeholder then ls --json shows the empty key', async () => {

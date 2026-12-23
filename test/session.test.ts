@@ -14,6 +14,13 @@ test('locked + interactive prompts and unlocks', async () => {
   await ensureUnlocked(v, io);
   expect(await v.status()).toBe('unlocked');
   expect(io.prompts).toEqual(['Bitwarden 마스터 비밀번호: ']);
+  expect(io.messages.join('\n')).toContain('envsync unlock');
+});
+
+test('tip: false skips the envsync unlock hint', async () => {
+  const io = new MemoryIo({ interactive: true, secret: 'pw' });
+  await ensureUnlocked(new FakeVault({ state: 'locked', password: 'pw' }), io, { tip: false });
+  expect(io.messages).toHaveLength(0);
 });
 
 test('locked + wrong password -> BW_ERROR', async () => {

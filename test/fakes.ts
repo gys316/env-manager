@@ -54,6 +54,14 @@ export class FakeVault implements Vault {
     this.state = 'unlocked';
   }
 
+  sessionToken(): string | undefined {
+    return this.state === 'unlocked' ? 'fake-session' : undefined;
+  }
+
+  async lock(): Promise<void> {
+    if (this.state === 'unlocked') this.state = 'locked';
+  }
+
   async sync(): Promise<void> {}
 
   async findNote(name: string): Promise<Note | null> {

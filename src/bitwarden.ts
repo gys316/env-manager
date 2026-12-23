@@ -9,6 +9,10 @@ export type Note = { id: string; name: string; notes: string; revisionDate: stri
 export interface Vault {
   status(): Promise<VaultStatus>;
   unlock(password: string): Promise<void>;
+  /** 이 프로세스가 쓰는 세션 토큰(BW_SESSION). 잠금 해제 전이면 undefined. */
+  sessionToken(): string | undefined;
+  /** bw lock: 이 PC에서 발급된 세션 토큰을 모두 무효로 만든다. */
+  lock(): Promise<void>;
   sync(): Promise<void>;
   findNote(name: string): Promise<Note | null>;
   /** envsync 폴더에서 이름이 prefix로 시작하는 보안 노트를 모두 돌려준다. */
@@ -104,6 +108,15 @@ export class BwCli implements Vault {
     }
     if (!token) throw new EnvsyncError('BW_ERROR', '마스터 비밀번호가 틀렸거나 잠금 해제 실패');
     this.session = token;
+  }
+
+  sessionToken(): string | undefined {
+    return this.session;
+  }
+
+  async lock(): Promise<void> {
+    await this.bw(['lock']);
+    this.session = undefined;
   }
 
   async sync(): Promise<void> {

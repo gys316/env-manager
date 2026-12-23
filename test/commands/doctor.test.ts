@@ -20,7 +20,7 @@ function fakeRunner(opts: FakeOpts): { run: Runner; commands: string[] } {
     if (args.includes('--version')) return ok(command === 'bws' ? 'bws 1.0.0\n' : '2026.11.0\n');
     if (command === 'bws') {
       if (opts.bws?.stderr) return { code: 1, stdout: Buffer.alloc(0), stderr: opts.bws.stderr };
-      if (args[0] === 'project') return ok(JSON.stringify(opts.bws?.projects ?? []));
+      if (args.includes('project')) return ok(JSON.stringify(opts.bws?.projects ?? []));
       return ok(JSON.stringify(opts.bws?.secrets ?? []));
     }
     if (!clip) return { code: 127, stdout: Buffer.alloc(0), stderr: '' };

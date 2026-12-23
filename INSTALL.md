@@ -80,9 +80,9 @@ bw login
 
 # 2) 잠금 해제 후 같은 터미널에서 Claude Code 실행
 #    PowerShell
-$env:BW_SESSION = (bw unlock --raw)
+envsync unlock | Invoke-Expression
 #    bash / zsh
-export BW_SESSION=$(bw unlock --raw)
+eval "$(envsync unlock)"
 
 claude
 ```

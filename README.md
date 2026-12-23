@@ -213,6 +213,8 @@ envsync [옵션] <명령>
 | `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). `BWS_ACCESS_TOKEN`이 있으면 Secrets Manager의 프로젝트를 봅니다. |
 | `secret import <프로젝트> <file>` | `KEY=값` 파일의 값을 `@secrets` 항목으로 옮깁니다. 원본은 지우지 않습니다. |
 | `secret rm <참조>` | `@secrets` 항목에서 키를 지웁니다. 확인을 받고, 비대화형이면 `--yes`가 필요합니다. 레포 파일(`.env` 등)에 있는 키는 지우지 않습니다. |
+| `unlock [--shell bash\|zsh\|fish\|pwsh\|cmd]` | 마스터 비밀번호를 한 번 묻고, 셸에 `BW_SESSION`을 설정하는 한 줄을 출력합니다. `eval "$(envsync unlock)"`(PowerShell: `envsync unlock \| Invoke-Expression`)로 실행하면 그 셸에서는 다시 묻지 않습니다. 이미 잠금이 풀려 있으면 묻지 않습니다. 토큰은 파일에 저장하지 않습니다. |
+| `lock [--shell ...]` | `bw lock`으로 세션 토큰을 무효로 만들고, `BW_SESSION`을 지우는 줄을 출력합니다(`eval "$(envsync lock)"`). |
 
 | 옵션 | 설명 |
 |---|---|
@@ -252,11 +254,12 @@ envsync [옵션] <명령>
 
 #### 보관함이 잠겨 있음 (`VAULT_LOCKED`, `NOT_LOGGED_IN`)
 
-`NOT_LOGGED_IN`이면 먼저 `bw login`을 하세요. 잠겨 있다면 일반 터미널에서 envsync를 실행해 비밀번호를 입력하거나, 세션 토큰을 미리 설정합니다.
+`NOT_LOGGED_IN`이면 먼저 `bw login`을 하세요. 잠겨 있다면 일반 터미널에서 envsync를 실행해 비밀번호를 입력하거나, 셸에서 한 번 잠금을 풀어 두세요. 그러면 그 셸에서는 명령마다 비밀번호를 묻지 않습니다.
 
 ```bash
-export BW_SESSION=$(bw unlock --raw)        # bash / zsh
-$env:BW_SESSION = (bw unlock --raw)         # PowerShell
+eval "$(envsync unlock)"                    # bash / zsh
+envsync unlock | Invoke-Expression          # PowerShell
+envsync unlock --shell fish | source        # fish
 ```
 
 #### `CONFLICT` / `PULL_SKIPPED`
@@ -308,8 +311,9 @@ npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g
 에이전트는 마스터 비밀번호나 세션 토큰을 받지 않습니다. Claude Code를 실행하기 전에 같은 터미널에서 잠금을 풀어 두세요.
 
 ```bash
-export BW_SESSION=$(bw unlock --raw)        # bash / zsh
-$env:BW_SESSION = (bw unlock --raw)         # PowerShell
+eval "$(envsync unlock)"                    # bash / zsh
+envsync unlock | Invoke-Expression          # PowerShell
+envsync unlock --shell fish | source        # fish
 ```
 
 스킬은 항상 `--json`으로 실행하고, 비밀값 파일 내용은 읽거나 출력하지 않으며, `push` / `pull --force` / `--yes`는 변경 요약(키 이름)을 보여 주고 승인을 받은 뒤에만 실행합니다.
