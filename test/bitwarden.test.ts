@@ -41,6 +41,30 @@ test('sessionToken exposes the session; lock runs bw lock and forgets it', async
   expect(bw.sessionToken()).toBeUndefined();
 });
 
+test('no BW_SESSION: loads the stored session once, right before the first bw call', async () => {
+  const r = recordingRunner([{ stdout: '{"status":"unlocked"}' }, { stdout: '' }]);
+  let loads = 0;
+  const bw = new BwCli(r.run, exe, undefined, async () => (loads++, 'STORED'));
+  expect(loads).toBe(0);
+  expect(await bw.status()).toBe('unlocked');
+  await bw.sync();
+  expect(loads).toBe(1);
+  expect(r.calls.map((c) => c.env?.BW_SESSION)).toEqual(['STORED', 'STORED']);
+});
+
+test('a stale BW_SESSION falls back to the stored session; a bad stored one keeps the old', async () => {
+  const r = recordingRunner([{ stdout: '{"status":"locked"}' }, { stdout: '{"status":"unlocked"}' }]);
+  const bw = new BwCli(r.run, exe, 'OLD', async () => 'STORED');
+  expect(await bw.status()).toBe('unlocked');
+  expect(r.calls.map((c) => c.env?.BW_SESSION)).toEqual(['OLD', 'STORED']);
+  expect(bw.sessionToken()).toBe('STORED');
+
+  const r2 = recordingRunner([{ stdout: '{"status":"locked"}' }, { stdout: '{"status":"locked"}' }]);
+  const bw2 = new BwCli(r2.run, exe, 'OLD', async () => 'ALSO-STALE');
+  expect(await bw2.status()).toBe('locked');
+  expect(bw2.sessionToken()).toBe('OLD');
+});
+
 test('unlock failure does not leak stderr or password', async () => {
   const r = recordingRunner([{ code: 1, stderr: 'Invalid master password. hunter2' }]);
   const err = await new BwCli(r.run, exe).unlock('hunter2').catch((e) => e);

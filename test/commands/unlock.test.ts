@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { detectShell, exportLine, lock, parseShell, unlock, unsetLine, usageLine } from '../../src/commands/unlock.js';
+import type { StoredSession } from '../../src/session-store.js';
 import { FakeVault, MemoryIo } from '../fakes.js';
 
 describe('shell detection', () => {
@@ -39,32 +40,52 @@ describe('lines', () => {
 });
 
 describe('unlock', () => {
-  test('locked: prompts once, no tip, returns export line', async () => {
+  const now = new Date('2026-12-30T00:00:00Z');
+  const memStore = () => {
+    const store = { where: 'mem', saved: undefined as StoredSession | undefined, cleared: 0,
+      read: async () => store.saved, write: async (x: StoredSession) => void (store.saved = x), clear: async () => void ((store.saved = undefined), store.cleared++) };
+    return store;
+  };
+
+  test('locked: prompts once, no tip, returns the token', async () => {
     const io = new MemoryIo({ interactive: true, secret: 'pw' });
-    const line = await unlock(new FakeVault({ state: 'locked', password: 'pw' }), io, 'posix');
-    expect(line).toBe("export BW_SESSION='fake-session'");
+    expect(await unlock(new FakeVault({ state: 'locked', password: 'pw' }), io)).toEqual({ token: 'fake-session' });
     expect(io.prompts).toEqual(['Bitwarden 마스터 비밀번호: ']);
     expect(io.messages.join('\n')).not.toContain('envsync unlock');
   });
 
+  test('with a store: saves the token with an expiry (default 8h, or ttl)', async () => {
+    const store = memStore();
+    const r = await unlock(new FakeVault({ state: 'locked', password: 'pw' }), new MemoryIo({ secret: 'pw' }), { store, now });
+    expect(r.expiresAt).toBe('2026-12-30T08:00:00.000Z');
+    expect(store.saved).toEqual({ token: 'fake-session', expiresAt: '2026-12-30T08:00:00.000Z' });
+    await unlock(new FakeVault({ state: 'unlocked' }), new MemoryIo(), { store, now, ttlMs: 30 * 60_000 });
+    expect(store.saved?.expiresAt).toBe('2026-12-30T00:30:00.000Z');
+  });
+
   test('already unlocked: reuses the session without prompting', async () => {
     const io = new MemoryIo();
-    expect(await unlock(new FakeVault({ state: 'unlocked' }), io, 'pwsh')).toBe("$env:BW_SESSION = 'fake-session'");
+    expect((await unlock(new FakeVault({ state: 'unlocked' }), io)).token).toBe('fake-session');
     expect(io.prompts).toHaveLength(0);
   });
 
-  test('non-interactive and locked -> VAULT_LOCKED', async () => {
-    await expect(unlock(new FakeVault({ state: 'locked' }), new MemoryIo({ interactive: false }), 'posix')).rejects.toMatchObject({
+  test('non-interactive and locked -> VAULT_LOCKED, nothing stored', async () => {
+    const store = memStore();
+    await expect(unlock(new FakeVault({ state: 'locked' }), new MemoryIo({ interactive: false }), { store })).rejects.toMatchObject({
       code: 'VAULT_LOCKED',
     });
+    expect(store.saved).toBeUndefined();
   });
 });
 
 describe('lock', () => {
-  test('locks the vault and returns the unset line', async () => {
+  test('clears the store, locks the vault and returns the unset line', async () => {
     const v = new FakeVault({ state: 'unlocked' });
-    expect(await lock(v, 'posix')).toBe('unset BW_SESSION');
+    let cleared = false;
+    const store = { where: 'mem', read: async () => undefined, write: async () => {}, clear: async () => void (cleared = true) };
+    expect(await lock(v, 'posix', store)).toBe('unset BW_SESSION');
     expect(await v.status()).toBe('locked');
+    expect(cleared).toBe(true);
   });
 
   test('not logged in -> NOT_LOGGED_IN', async () => {

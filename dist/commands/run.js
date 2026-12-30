@@ -4,6 +4,7 @@ import crossSpawn from 'cross-spawn';
 import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import { Masker, MIN_MASK_LENGTH } from '../mask.js';
+import { NO_STORED_SESSION_ENV } from '../session-store.js';
 import { findRefs, isKeyName, parseRef, replaceRefs } from '../secrets.js';
 /** 자식에게 넘기지 않는 변수: 자식이 보관함 전체나 Secrets Manager의 다른 비밀값을 열 수 없게 한다. */
 const STRIPPED_ENV = ['BW_SESSION', 'ENVSYNC_BW_PASSWORD', 'BWS_ACCESS_TOKEN'];
@@ -53,6 +54,8 @@ export async function prepareRun(store, argv, opts, baseEnv, cwd = process.cwd()
         if (v !== undefined && !STRIPPED_ENV.includes(k))
             env[k] = v;
     Object.assign(env, assigned);
+    // 자식이 envsync를 다시 불러 저장된 세션(envsync unlock)으로 보관함을 여는 것을 막는다.
+    env[NO_STORED_SESSION_ENV] = '1';
     const refTexts = new Map();
     const collect = (s) => {
         for (const r of findRefs(s))
