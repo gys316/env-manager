@@ -34,8 +34,8 @@ describe('lines', () => {
   test('unset and usage lines', () => {
     expect(unsetLine('posix')).toBe('unset BW_SESSION');
     expect(unsetLine('pwsh')).toContain('Env:BW_SESSION');
-    expect(usageLine('posix', 'unlock')).toBe('eval "$(envsync unlock)"');
-    expect(usageLine('pwsh', 'unlock')).toBe('envsync unlock | Invoke-Expression');
+    expect(usageLine('posix', 'unlock')).toBe('eval "$(envsync unlock --export)"');
+    expect(usageLine('pwsh', 'unlock')).toBe('envsync unlock --export | Invoke-Expression');
   });
 });
 

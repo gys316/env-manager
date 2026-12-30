@@ -20,6 +20,7 @@ import { createTerminalIo } from './io.js';
 import { SecretStore } from './secrets.js';
 import { ensureUnlocked } from './session.js';
 import { NO_STORED_SESSION_ENV, parseTtl, sessionStore } from './session-store.js';
+import { dialogUnavailableReason, promptPasswordDialog } from './password-dialog.js';
 import { SopsCli } from './sops.js';
 const SYMBOLS = {
     pushed: '✓',
@@ -98,6 +99,25 @@ async function execute(command, g, fn) {
             io.info(`힌트: ${hint}`);
         process.exitCode = exitCodeFor(code);
     }
+}
+/**
+ * envsync unlock 전용: 터미널에서 입력을 받을 수 없고 화면이 있으면 비밀번호 입력 창으로 묻는다.
+ * 다른 명령(push, run 등)은 창을 띄우지 않는다. 에이전트가 실행한 명령이 갑자기 창을 띄우지 않게 하기 위해서다.
+ */
+function passwordIo(deps) {
+    if (deps.io.interactive)
+        return deps.io;
+    const why = dialogUnavailableReason(process.platform, process.env);
+    if (why)
+        return deps.io;
+    return {
+        ...deps.io,
+        interactive: true,
+        promptSecret: async () => {
+            deps.io.info('터미널에서 입력을 받을 수 없어 비밀번호 입력 창을 띄웁니다. 작업 표시줄이나 Dock에서 envsync 창을 찾아 입력하세요.');
+            return promptPasswordDialog(deps.runner, process.platform);
+        },
+    };
 }
 // src/와 dist/ 모두 레포 루트의 package.json 한 단계 위
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -213,22 +233,26 @@ async function main(argv) {
     program
         .command('unlock')
         .description('Bitwarden 잠금을 풀고 세션을 OS 보안 저장소에 만료 시각과 함께 저장합니다. 그동안 이 PC의 다른 터미널(이미 실행 중인 Claude Code 포함)에서도 비밀번호를 묻지 않습니다. ' +
-        '출력을 셸이 실행하면(eval "$(envsync unlock)", envsync unlock | Invoke-Expression) 그 셸에 BW_SESSION도 설정합니다.')
+        '터미널에서 입력을 받을 수 없으면(예: Claude Code의 ! envsync unlock) 비밀번호 입력 창을 띄웁니다. ' +
+        '--export를 붙여 출력을 셸이 실행하면(eval "$(envsync unlock --export)") 그 셸에 BW_SESSION도 설정합니다.')
         .option('--ttl <기간>', '저장한 세션을 쓸 기간: 30m, 8h, 1d (기본 8h, 최대 7d)')
-        .option('--no-store', '세션을 저장하지 않고 이 셸에만 설정합니다(eval 방식에서만)')
-        .option('--shell <shell>', 'BW_SESSION 설정 줄의 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
+        .option('--export', 'BW_SESSION을 설정하는 셸 명령을 stdout에 출력합니다(eval이나 Invoke-Expression으로 실행할 때만)')
+        .option('--no-store', '세션을 저장하지 않고 이 셸에만 설정합니다(--export와 함께)')
+        .option('--shell <shell>', '--export 출력의 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동, 지정하면 --export 포함)')
         .action((o) => shellCommand('unlock', o, async (deps, sh) => {
         const ttlMs = o.ttl ? parseTtl(o.ttl) : undefined;
-        // stdout이 터미널이면 토큰을 화면에 찍지 않는다. 저장소에만 넣는다.
-        const printLine = !process.stdout.isTTY;
-        if (!printLine && o.shell) {
-            throw new EnvsyncError('USAGE', '출력을 셸이 실행해야 BW_SESSION이 설정됩니다.', usageLine(sh, 'unlock'));
+        // 토큰은 요청했을 때만, 셸이 받아 실행하는 파이프로만 내보낸다. Claude Code의 ! 명령 출력처럼 대화에 남는 곳에 찍히지 않게 한다.
+        const printLine = !!(o.export || o.shell);
+        if (printLine && process.stdout.isTTY) {
+            throw new EnvsyncError('USAGE', '--export 출력은 셸이 실행해야 BW_SESSION이 설정됩니다(화면에 토큰을 찍지 않습니다).', usageLine(sh, 'unlock'));
         }
+        if (!o.store && !printLine)
+            throw new EnvsyncError('USAGE', '--no-store는 --export와 함께 써야 합니다.', usageLine(sh, 'unlock'));
         const store = o.store ? sessionStore(deps.runner, process.platform, process.env) : null;
         if (!printLine && !store) {
-            throw new EnvsyncError('USAGE', o.store ? '이 PC에는 세션을 저장할 곳이 없습니다(Linux는 XDG_RUNTIME_DIR이 필요합니다).' : '--no-store는 출력을 셸이 실행할 때만 쓸 수 있습니다.', `이 셸에만 설정하려면: ${usageLine(sh, 'unlock')}`);
+            throw new EnvsyncError('USAGE', '이 PC에는 세션을 저장할 곳이 없습니다(Linux는 XDG_RUNTIME_DIR이 필요합니다).', `이 셸에만 설정하려면: ${usageLine(sh, 'unlock')}`);
         }
-        const r = await unlock(deps.vault, deps.io, { store, ttlMs });
+        const r = await unlock(deps.vault, passwordIo(deps), { store, ttlMs });
         if (printLine)
             process.stdout.write(`${exportLine(sh, r.token)}\n`);
         deps.io.info(r.expiresAt

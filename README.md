@@ -213,7 +213,7 @@ envsync [옵션] <명령>
 | `secret ls [프로젝트]` | 프로젝트별 키 이름을 봅니다(값은 보여 주지 않음). `BWS_ACCESS_TOKEN`이 있으면 Secrets Manager의 프로젝트를 봅니다. |
 | `secret import <프로젝트> <file>` | `KEY=값` 파일의 값을 `@secrets` 항목으로 옮깁니다. 원본은 지우지 않습니다. |
 | `secret rm <참조>` | `@secrets` 항목에서 키를 지웁니다. 확인을 받고, 비대화형이면 `--yes`가 필요합니다. 레포 파일(`.env` 등)에 있는 키는 지우지 않습니다. |
-| `unlock [--ttl 8h] [--no-store] [--shell ...]` | 마스터 비밀번호를 한 번 묻고, 세션을 OS 보안 저장소에 만료 시각(기본 8시간, 최대 7일)과 함께 저장합니다. 그동안 이 PC의 다른 터미널과 이미 실행 중인 Claude Code에서도 비밀번호를 묻지 않습니다. 출력을 셸이 실행하면(`eval "$(envsync unlock)"`, PowerShell: `envsync unlock \| Invoke-Expression`) 그 셸에 `BW_SESSION`도 설정하고, `--no-store`를 붙이면 저장하지 않고 그 셸에만 둡니다. [세션 저장](#세션-저장-envsync-unlock)을 보세요. |
+| `unlock [--ttl 8h] [--export [--no-store]] [--shell ...]` | 마스터 비밀번호를 한 번 묻고, 세션을 OS 보안 저장소에 만료 시각(기본 8시간, 최대 7일)과 함께 저장합니다. 그동안 이 PC의 다른 터미널과 이미 실행 중인 Claude Code에서도 비밀번호를 묻지 않습니다. 터미널에서 입력을 받을 수 없으면(Claude Code의 `! envsync unlock` 등) 비밀번호 입력 창을 띄웁니다. `--export`를 붙여 출력을 셸이 실행하면(`eval "$(envsync unlock --export)"`, PowerShell: `envsync unlock --export \| Invoke-Expression`) 그 셸에 `BW_SESSION`도 설정하고, `--no-store`를 더하면 저장하지 않고 그 셸에만 둡니다. [세션 저장](#세션-저장-envsync-unlock)을 보세요. |
 | `lock [--shell ...]` | 저장된 세션을 지우고 `bw lock`으로 세션 토큰을 무효로 만듭니다(이 PC의 모든 터미널에 적용). `BW_SESSION`을 지우는 줄도 출력합니다(`eval "$(envsync lock)"`). |
 
 | 옵션 | 설명 |
@@ -258,6 +258,7 @@ envsync [옵션] <명령>
 
 ```bash
 envsync unlock          # 비밀번호를 한 번 묻고 8시간 동안 이 PC의 모든 터미널에서 사용
+! envsync unlock        # Claude Code 안에서: 비밀번호 입력 창이 뜹니다
 envsync lock            # 끝나면 잠금
 ```
 
@@ -269,14 +270,15 @@ envsync lock            # 끝나면 잠금
 |---|---|
 | Windows | DPAPI(현재 사용자)로 암호화한 `%LOCALAPPDATA%\envsync\bw-session.dpapi` |
 | macOS | 로그인 키체인의 `envsync` / `bw-session` 항목 |
-| Linux | `$XDG_RUNTIME_DIR/envsync/bw-session` (권한 0600, 로그아웃하면 사라짐). `XDG_RUNTIME_DIR`이 없으면 저장하지 않으니 `eval "$(envsync unlock --no-store)"`를 쓰세요. |
+| Linux | `$XDG_RUNTIME_DIR/envsync/bw-session` (권한 0600, 로그아웃하면 사라짐). `XDG_RUNTIME_DIR`이 없으면 저장하지 않으니 `eval "$(envsync unlock --export --no-store)"`를 쓰세요. |
 
 알아 둘 점:
 
-- **같은 사용자 계정으로 도는 프로그램은 만료 전까지 이 토큰으로 보관함 전체를 열 수 있습니다.** DPAPI와 키체인은 다른 사용자 계정과 디스크 도난은 막지만, 내 계정으로 도는 프로그램은 막지 못합니다. 이것이 싫으면 `eval "$(envsync unlock --no-store)"`로 그 셸에만 두세요.
+- **같은 사용자 계정으로 도는 프로그램은 만료 전까지 이 토큰으로 보관함 전체를 열 수 있습니다.** DPAPI와 키체인은 다른 사용자 계정과 디스크 도난은 막지만, 내 계정으로 도는 프로그램은 막지 못합니다. 이것이 싫으면 `eval "$(envsync unlock --export --no-store)"`로 그 셸에만 두세요.
 - 기간은 `--ttl 30m`처럼 줄일 수 있습니다. `envsync lock`(또는 `bw lock`)을 하면 저장된 토큰도 바로 쓸 수 없게 됩니다.
 - `envsync run`으로 실행한 명령과 그 자식은 저장된 세션을 쓰지 않습니다(`ENVSYNC_NO_STORED_SESSION=1`).
-- envsync는 저장된 토큰을 출력하지 않습니다. `envsync unlock`도 비밀번호를 새로 묻거나 그 셸에 이미 유효한 `BW_SESSION`이 있을 때만 토큰을 돌려줍니다.
+- envsync는 저장된 토큰을 출력하지 않습니다. `envsync unlock`은 `--export`를 붙였을 때만 토큰을 출력하고, 그때도 비밀번호를 새로 받았거나 그 셸에 이미 유효한 `BW_SESSION`이 있을 때만 출력합니다. `! envsync unlock`처럼 출력이 대화에 남는 곳에서는 `--export`를 쓰지 마세요.
+- 비밀번호 입력 창: Windows는 Windows PowerShell의 창, macOS는 시스템 대화상자, Linux는 `zenity`나 `kdialog`(화면이 있을 때)를 씁니다. 비밀번호는 창 프로그램의 출력 파이프로만 받아 `bw`에 환경변수로 넘깁니다(명령 인자, 파일, 로그에 남지 않음). 5분이 지나거나 취소하면 `VAULT_LOCKED`로 끝납니다. SSH 접속이거나 화면이 없거나 `ENVSYNC_NO_GUI=1`이면 창을 띄우지 않습니다. 창은 `envsync unlock`만 띄웁니다(`push`, `run` 등은 띄우지 않음).
 - Windows는 envsync 명령마다 저장된 세션을 풀려고 PowerShell을 한 번 실행합니다(1초 미만).
 
 #### `CONFLICT` / `PULL_SKIPPED`
@@ -325,7 +327,7 @@ npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g
 - 업데이트는 `npx skills update`, 제거는 `npx skills remove 'envsync*'`입니다.
 - `npx skills`를 쓸 수 없으면 `skills/<이름>` 폴더를 `~/.claude/skills/<이름>`로 복사해도 됩니다.
 
-에이전트는 마스터 비밀번호나 세션 토큰을 받지 않습니다. 에이전트가 잠겨 있다고 하면 다른 터미널에서 `envsync unlock`을 실행한 뒤 다시 시켜 주세요. Claude Code를 다시 시작할 필요는 없습니다.
+에이전트는 마스터 비밀번호나 세션 토큰을 받지 않습니다. 에이전트가 잠겨 있다고 하면 Claude Code 입력창에서 `! envsync unlock`을 실행하거나(비밀번호 입력 창이 뜹니다) 다른 터미널에서 `envsync unlock`을 실행한 뒤 다시 시켜 주세요. Claude Code를 다시 시작할 필요는 없습니다.
 
 스킬은 항상 `--json`으로 실행하고, 비밀값 파일 내용은 읽거나 출력하지 않으며, `push` / `pull --force` / `--yes`는 변경 요약(키 이름)을 보여 주고 승인을 받은 뒤에만 실행합니다.
 

@@ -79,7 +79,7 @@ npx skills add gys316/env-manager --skill 'envsync*' -a claude-code -g -y
 bw login
 
 # 2) 잠금 해제 (아무 터미널에서나, 기본 8시간 유지. Claude Code는 이미 실행 중이어도 됨)
-envsync unlock
+envsync unlock      # Claude Code 안에서는 ! envsync unlock (비밀번호 입력 창이 뜸)
 ```
 
 그다음 레포에서 "envsync로 env 설정해줘"(처음) 또는 "envsync로 env 받아줘"(새 PC)라고 요청하면 envsync 스킬이 이어서 처리한다.
