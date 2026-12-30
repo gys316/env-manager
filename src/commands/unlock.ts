@@ -65,15 +65,16 @@ export function unsetLine(shell: Shell): string {
 
 /** 사용자가 그대로 실행해야 하는 한 줄. stdout이 터미널이면 토큰 대신 이것을 보여 준다. */
 export function usageLine(shell: Shell, command: 'unlock' | 'lock'): string {
+  const c = command === 'unlock' ? 'unlock --export' : 'lock';
   switch (shell) {
     case 'posix':
-      return `eval "$(envsync ${command})"`;
+      return `eval "$(envsync ${c})"`;
     case 'fish':
-      return `envsync ${command} --shell fish | source`;
+      return `envsync ${c} --shell fish | source`;
     case 'pwsh':
-      return `envsync ${command} | Invoke-Expression`;
+      return `envsync ${c} | Invoke-Expression`;
     case 'cmd':
-      return `for /f "delims=" %i in ('envsync ${command} --shell cmd') do %i`;
+      return `for /f "delims=" %i in ('envsync ${c} --shell cmd') do %i`;
   }
 }
 

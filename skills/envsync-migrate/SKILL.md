@@ -34,4 +34,4 @@ description: "기존 .env·YAML 비밀값 파일이나 비밀번호·API 키를 
 
 ## 오류 처리
 
-`envsync` 스킬과 같다. 특히 `VAULT_LOCKED`/`NOT_LOGGED_IN`이면 비밀번호를 받지 말고, 사용자에게 다른 터미널에서 `envsync unlock`을 실행해 달라고 안내하고(Claude Code 재시작 불필요), 알려 주면 다시 실행한다.
+`envsync` 스킬과 같다. 특히 `VAULT_LOCKED`/`NOT_LOGGED_IN`이면 비밀번호를 받지 말고, 사용자에게 `! envsync unlock`(비밀번호 입력 창) 또는 다른 터미널에서 `envsync unlock`을 실행해 달라고 안내하고(Claude Code 재시작 불필요), 알려 주면 다시 실행한다.

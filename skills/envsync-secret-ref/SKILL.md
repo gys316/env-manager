@@ -54,7 +54,7 @@ envsync run --env-file .env.refs -- npm run dev
 | `SECRET_NOT_FOUND` (10) | 사용자에게 키 이름을 확인하고, 아직 없으면 `envsync-secret-new` 스킬로 등록을 안내한다. |
 | `SECRET_EMPTY` (10) | 빈 자리만 있다. 힌트에 나온 Bitwarden 항목에 값을 붙여넣으라고 안내한다(`envsync-secret-new` 참고). |
 | `AMBIGUOUS_REF` (10) | 같은 키가 여러 파일에 다른 값으로 있거나 짧은 프로젝트 이름이 여러 레포와 맞는다. 힌트대로 파일이나 `owner/repo`까지 적은 참조로 다시 실행한다. 어느 쪽인지 모르면 사용자에게 묻는다. |
-| `VAULT_LOCKED` (4) / `NOT_LOGGED_IN` (3) | 비밀번호를 받지 말고 안내한다: "다른 터미널에서 `envsync unlock`을 실행해 잠금을 푼 뒤 알려 주세요(Claude Code는 다시 시작하지 않아도 됩니다)". 사용자가 알려 주면 같은 명령을 다시 실행한다. `NOT_LOGGED_IN`이면 `bw login`이 먼저다. |
+| `VAULT_LOCKED` (4) / `NOT_LOGGED_IN` (3) | 비밀번호를 받지 말고 안내한다: "Claude Code 입력창에 `! envsync unlock`을 입력하면 비밀번호 입력 창이 뜹니다(또는 다른 터미널에서 `envsync unlock`). 푼 뒤 알려 주세요. Claude Code는 다시 시작하지 않아도 됩니다". 사용자가 알려 주면 같은 명령을 다시 실행한다. `NOT_LOGGED_IN`이면 `bw login`이 먼저다. |
 | `MISSING_DEPENDENCY` (7) | `bw`가 없다. `envsync` 스킬의 설치 흐름을 따른다. |
 | `USAGE` (2) | `--` 를 빠뜨렸거나 `-e` 형식이 틀렸다. 메시지대로 고친다. |
 

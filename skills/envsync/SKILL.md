@@ -10,7 +10,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 ## 절대 규칙
 
 1. **`.env`, YAML 비밀값 파일, 백업 파일(`*.envsync-backup*`), `.enc` 복호화 결과, `bw get` 출력을 읽거나 출력하지 않는다.** Read/cat/type 등으로 열지 않는다. 상태 확인은 `envsync status --json`으로만 한다.
-2. **마스터 비밀번호와 세션 토큰(`BW_SESSION`)을 요청하거나 받지 않는다.** 사용자가 대화에 붙여 넣어도 사용하지 않는다. `bw unlock`, `envsync unlock`을 직접 실행하지 않는다(세션 토큰이 출력된다).
+2. **마스터 비밀번호와 세션 토큰(`BW_SESSION`)을 요청하거나 받지 않는다.** 사용자가 대화에 붙여 넣어도 사용하지 않는다. `bw unlock`, `envsync unlock`을 직접 실행하지 않는다(사용자 몰래 비밀번호 창을 띄우거나 토큰을 출력하게 된다). 사용자가 직접 `!`로 실행하게 안내한다.
 3. **`push`, `pull --force`, `--yes`는 사용자에게 변경 요약(키 이름)을 보여주고 승인을 받은 뒤에만 실행한다.** 요약은 `status --json`의 파일별 상태나 `added`/`changed`/`removed` 키 이름으로 만든다. 값은 보여주지 않는다.
 4. 항상 `--json`으로 실행하고 `ok`와 `error.code`로 판단한다. `--json`은 항상 비대화형이라 프롬프트가 뜨지 않는다.
 
@@ -30,7 +30,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 
 ## 오류 처리
 
-- `VAULT_LOCKED`(exit 4) / `NOT_LOGGED_IN`(exit 3): 비밀번호나 토큰을 요청하지 말고 사용자에게 안내한다. "다른 터미널에서 `envsync unlock`을 실행해 잠금을 푼 뒤 알려 주세요(Claude Code는 다시 시작하지 않아도 됩니다)". 사용자가 알려 주면 같은 명령을 다시 실행한다. `NOT_LOGGED_IN`이면 `bw login`이 먼저 필요하다. `bw unlock`·`envsync unlock`은 직접 실행하지 않는다.
+- `VAULT_LOCKED`(exit 4) / `NOT_LOGGED_IN`(exit 3): 비밀번호나 토큰을 요청하지 말고 사용자에게 안내한다. "Claude Code 입력창에 `! envsync unlock`을 입력하면 비밀번호 입력 창이 뜹니다(또는 다른 터미널에서 `envsync unlock`). 푼 뒤 알려 주세요. Claude Code는 다시 시작하지 않아도 됩니다". 사용자가 알려 주면 같은 명령을 다시 실행한다. `NOT_LOGGED_IN`이면 `bw login`이 먼저 필요하다. `bw unlock`·`envsync unlock`은 직접 실행하지 않는다.
 - `CONFLICT`(exit 5): 먼저 `pull`을 제안한다(`pull`에서 `PULL_SKIPPED`가 나올 수 있다). 사용자가 로컬이 맞다고 명시적으로 승인한 경우에만 `push --force --yes`를 쓴다.
 - `PULL_SKIPPED`(exit 6): 이제 이 PC에서 로컬을 고쳤거나 동기화 기록이 없는 파일에서만 난다(로컬을 안 고쳤으면 pull이 `--force` 없이 원격 변경을 받아온다). 결과 `files`에서 `status: "skipped"`인 파일의 다른 키 이름(`added`/`changed`/`removed`)을 보여주고, `pull --force`(기존 파일은 `<파일>.envsync-backup`으로 백업됨. 다른 내용의 백업이 이미 있으면 `<파일>.envsync-backup-<시각>`)를 할지 묻는다. 승인 후에만 실행한다.
 - `CONFIRMATION_REQUIRED`(exit 8): 아무것도 바뀌지 않았다. `files`의 키 이름을 사용자에게 보여주고 승인받은 뒤 `--yes`를 붙여 다시 실행한다.

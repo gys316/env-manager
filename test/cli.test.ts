@@ -111,6 +111,7 @@ const items = JSON.parse(fs.readFileSync(db, 'utf8'));
 const out = (v) => process.stdout.write(JSON.stringify(v));
 const stdin = () => JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));
 if (a[0] === 'status') out({ status: process.env.BW_SESSION === 'sess' ? 'unlocked' : 'locked' });
+else if (a[0] === 'unlock') { if (process.env[a[2]] === 'pw') process.stdout.write('sess'); else { process.stderr.write('Invalid master password.'); process.exit(1); } }
 else if (a[0] === 'lock') {}
 else if (a[0] === 'sync') {}
 else if (a[0] === 'list' && a[1] === 'folders') out([{ id: 'F', name: 'envsync' }]);
@@ -121,7 +122,8 @@ else if (a[0] === 'edit' && a[1] === 'item') { const it = stdin(); items[items.f
 else { process.stderr.write('unsupported'); process.exit(1); }
 `;
       await writeFile(path.join(dir, 'bw'), script, { mode: 0o755 });
-      return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, BW_SESSION: 'sess' }, db };
+      // ENVSYNC_NO_GUI: macOS CI 등에서 실제 비밀번호 창이 뜨지 않게 한다.
+      return { env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, BW_SESSION: 'sess', ENVSYNC_NO_GUI: '1' }, db };
     }
 
     test('run injects the value, masks output and keeps the exit code', async () => {
@@ -160,7 +162,7 @@ else { process.stderr.write('unsupported'); process.exit(1); }
 
     test('unlock when locked and non-interactive -> VAULT_LOCKED, nothing on stdout', async () => {
       const { env } = await fakeBw([]);
-      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store'], { env: { ...env, BW_SESSION: '' } });
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store', '--export'], { env: { ...env, BW_SESSION: '' } });
       expect(r.code).toBe(4);
       expect(r.stdout.toString()).toBe('');
     });
@@ -195,6 +197,49 @@ else { process.stderr.write('unsupported'); process.exit(1); }
       expect(lk.code).toBe(0);
       const after = await spawnRunner(process.execPath, [cliPath, 'secret', 'ls', 'app', '--json'], { env: { ...shared, BW_SESSION: '' } });
       expect(after.code).toBe(4);
+    });
+
+    test('unlock without --export never prints the token (e.g. Claude Code ! command)', async () => {
+      const { env } = await fakeBw([]);
+      const runtime = await mkdtemp(path.join(tmpdir(), 'xdg-'));
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: { ...env, XDG_RUNTIME_DIR: runtime } });
+      expect(r.stdout.toString()).toBe('');
+      expect(r.stderr).not.toContain('sess');
+      const noStore = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store'], { env });
+      expect(noStore.code).toBe(2);
+    });
+
+    // 가짜 zenity로 "터미널 없음 → 비밀번호 창" 흐름을 확인한다(Linux만: 다른 OS는 실제 창 도구를 쓰므로).
+    test.runIf(process.platform === 'linux')('no terminal: asks for the password in a dialog, stores the session, prints nothing', async () => {
+      const { env } = await fakeBw([{ name: 'envsync:kys/app:@secrets', notes: 'TOKEN=abcdef\n' }]);
+      const gui = await mkdtemp(path.join(tmpdir(), 'gui-'));
+      const runtime = await mkdtemp(path.join(tmpdir(), 'xdg-'));
+      const zenity = (body: string) => writeFile(path.join(gui, 'zenity'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      const guiEnv = { ...env, BW_SESSION: '', ENVSYNC_NO_GUI: '', DISPLAY: ':0', XDG_RUNTIME_DIR: runtime, PATH: `${gui}${path.delimiter}${env.PATH}` };
+
+      await zenity('echo pw');
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: guiEnv });
+      expect(r.code).toBe(0);
+      expect(r.stdout.toString()).toBe('');
+      expect(r.stderr).toContain('비밀번호 입력 창');
+      expect(r.stderr).not.toContain('pw\n');
+      const ls = await spawnRunner(process.execPath, [cliPath, 'secret', 'ls', 'app', '--json'], { env: guiEnv });
+      expect(ls.code).toBe(0);
+
+      await spawnRunner(process.execPath, [cliPath, 'lock'], { env: guiEnv });
+      await zenity('exit 1');
+      const cancel = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: guiEnv });
+      expect(cancel.code).toBe(4);
+      expect(cancel.stderr).toContain('취소');
+
+      await zenity('echo wrong');
+      const wrong = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: guiEnv });
+      expect(wrong.code).not.toBe(0);
+      expect(wrong.stderr).not.toContain('wrong');
+
+      // 화면이 없으면 창을 띄우지 않고 바로 끝난다.
+      const headless = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: { ...guiEnv, DISPLAY: '' } });
+      expect(headless.code).toBe(4);
     });
 
     test('lock prints the unset line', async () => {
