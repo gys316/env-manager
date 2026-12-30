@@ -4,6 +4,7 @@ import crossSpawn from 'cross-spawn';
 import { parseDotenv } from '../diff.js';
 import { EnvsyncError } from '../errors.js';
 import { Masker, MIN_MASK_LENGTH } from '../mask.js';
+import { NO_STORED_SESSION_ENV } from '../session-store.js';
 import { findRefs, isKeyName, parseRef, replaceRefs, type SecretSource } from '../secrets.js';
 
 export type RunOptions = {
@@ -67,6 +68,8 @@ export async function prepareRun(
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined && !STRIPPED_ENV.includes(k)) env[k] = v;
   Object.assign(env, assigned);
+  // 자식이 envsync를 다시 불러 저장된 세션(envsync unlock)으로 보관함을 여는 것을 막는다.
+  env[NO_STORED_SESSION_ENV] = '1';
 
   const refTexts = new Map<string, ReturnType<typeof parseRef>>();
   const collect = (s: string) => {

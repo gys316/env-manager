@@ -2,6 +2,7 @@ import type { Vault } from '../bitwarden.js';
 import { EnvsyncError } from '../errors.js';
 import type { Io } from '../io.js';
 import { ensureUnlocked } from '../session.js';
+import { DEFAULT_TTL_MS, type SessionStore } from '../session-store.js';
 
 /** posix: bash/zsh/sh, pwsh: PowerShell(Windows PowerShell 5.1 포함), cmd: 명령 프롬프트. */
 export const SHELLS = ['posix', 'fish', 'pwsh', 'cmd'] as const;
@@ -77,21 +78,30 @@ export function usageLine(shell: Shell, command: 'unlock' | 'lock'): string {
 }
 
 /**
- * 잠금을 풀고 현재 셸에 BW_SESSION을 설정하는 한 줄을 돌려준다(stdout으로만 내보낸다).
- * 이미 BW_SESSION이 유효하면 비밀번호를 묻지 않고 그 토큰을 다시 쓴다.
- * 토큰은 파일에 저장하지 않는다. 셸을 닫거나 envsync lock을 하면 사라진다.
+ * 잠금을 풀고 세션 토큰을 돌려준다. 이미 유효한 BW_SESSION(환경변수)이 있으면 비밀번호를 묻지 않고 그 토큰을 쓴다.
+ * store가 있으면 만료 시각과 함께 저장해, 이 PC의 다른 터미널(이미 실행 중인 프로그램 포함)의 envsync도 쓰게 한다.
+ * vault는 저장된 세션을 읽지 않는 것이어야 한다. 그래야 비밀번호 없이 저장된 토큰을 꺼내 출력할 수 없다.
  */
-export async function unlock(vault: Vault, io: Io, shell: Shell): Promise<string> {
+export async function unlock(
+  vault: Vault,
+  io: Io,
+  opts: { store?: SessionStore | null; ttlMs?: number; now?: Date } = {},
+): Promise<{ token: string; expiresAt?: string }> {
   await ensureUnlocked(vault, io, { tip: false });
   const token = vault.sessionToken();
   if (!token) {
     throw new EnvsyncError('BW_ERROR', '세션 토큰을 얻지 못했습니다.', 'bw lock으로 잠근 뒤 envsync unlock을 다시 실행하세요.');
   }
-  return exportLine(shell, token);
+  exportLine('posix', token); // 형식 확인
+  if (!opts.store) return { token };
+  const expiresAt = new Date((opts.now ?? new Date()).getTime() + (opts.ttlMs ?? DEFAULT_TTL_MS)).toISOString();
+  await opts.store.write({ token, expiresAt });
+  return { token, expiresAt };
 }
 
-/** bw lock으로 세션 토큰을 무효로 만들고, 셸에서 BW_SESSION을 지우는 한 줄을 돌려준다. */
-export async function lock(vault: Vault, shell: Shell): Promise<string> {
+/** 저장된 세션을 지우고 bw lock으로 세션 토큰을 무효로 만든다(이 PC의 모든 터미널에 적용). 셸에서 BW_SESSION을 지우는 한 줄을 돌려준다. */
+export async function lock(vault: Vault, shell: Shell, store?: SessionStore | null): Promise<string> {
+  await store?.clear();
   const status = await vault.status();
   if (status === 'unauthenticated') {
     throw new EnvsyncError('NOT_LOGGED_IN', 'Bitwarden에 로그인되어 있지 않습니다.', 'bw login');

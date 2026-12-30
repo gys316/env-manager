@@ -56,11 +56,19 @@ export class BwCli implements Vault {
     private readonly runner: Runner,
     private readonly exe: Executable | null,
     private session?: string,
+    /** BW_SESSION이 없을 때 처음 bw를 부르기 직전에 한 번 불러 세션을 얻는다(envsync unlock이 저장한 세션). */
+    private readonly loadSession?: () => Promise<string | undefined>,
   ) {}
+
+  private loaded = false;
 
   /** 비밀(stdin/env 내용)이 오류 메시지에 들어가지 않도록 메시지는 고정 문구만 쓴다. */
   private async bw(args: string[], opts: { input?: string; extraEnv?: Record<string, string> } = {}): Promise<RunResult> {
     if (!this.exe) throw new EnvsyncError('MISSING_DEPENDENCY', 'Bitwarden CLI(bw)를 찾을 수 없습니다.', MISSING_HINT);
+    if (!this.session && this.loadSession && !this.loaded) {
+      this.loaded = true;
+      this.session = await this.loadSession();
+    }
     const env: Record<string, string> = { ...opts.extraEnv };
     if (this.session) env.BW_SESSION = this.session;
     const r = await this.runner(this.exe.command, [...this.exe.prefixArgs, ...args], { input: opts.input, env });
@@ -88,6 +96,23 @@ export class BwCli implements Vault {
   }
 
   async status(): Promise<VaultStatus> {
+    const s = await this.rawStatus();
+    // BW_SESSION이 오래되어 잠겨 보이면, 다른 터미널에서 envsync unlock으로 저장한 새 세션을 한 번 시도한다.
+    if (s === 'locked' && this.session && this.loadSession && !this.loaded) {
+      this.loaded = true;
+      const stored = await this.loadSession();
+      if (stored && stored !== this.session) {
+        const previous = this.session;
+        this.session = stored;
+        const again = await this.rawStatus();
+        if (again === 'unlocked') return again;
+        this.session = previous;
+      }
+    }
+    return s;
+  }
+
+  private async rawStatus(): Promise<VaultStatus> {
     const s = this.parse<{ status?: string }>(await this.bw(['status'])).status;
     if (s !== 'unauthenticated' && s !== 'locked' && s !== 'unlocked') {
       throw new EnvsyncError('BW_ERROR', 'bw 상태를 알 수 없습니다.');

@@ -110,7 +110,7 @@ const a = process.argv.slice(2);
 const items = JSON.parse(fs.readFileSync(db, 'utf8'));
 const out = (v) => process.stdout.write(JSON.stringify(v));
 const stdin = () => JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));
-if (a[0] === 'status') out({ status: process.env.BW_SESSION ? 'unlocked' : 'locked' });
+if (a[0] === 'status') out({ status: process.env.BW_SESSION === 'sess' ? 'unlocked' : 'locked' });
 else if (a[0] === 'lock') {}
 else if (a[0] === 'sync') {}
 else if (a[0] === 'list' && a[1] === 'folders') out([{ id: 'F', name: 'envsync' }]);
@@ -151,18 +151,50 @@ else { process.stderr.write('unsupported'); process.exit(1); }
 
     test('unlock reuses a valid BW_SESSION and prints only the export line on stdout', async () => {
       const { env } = await fakeBw([]);
-      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--shell', 'bash'], { env });
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store', '--shell', 'bash'], { env });
       expect(r.code).toBe(0);
       expect(r.stdout.toString()).toBe("export BW_SESSION='sess'\n");
-      const ps = await spawnRunner(process.execPath, [cliPath, 'unlock', '--shell', 'pwsh'], { env });
+      const ps = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store', '--shell', 'pwsh'], { env });
       expect(ps.stdout.toString()).toBe("$env:BW_SESSION = 'sess'\n");
     });
 
     test('unlock when locked and non-interactive -> VAULT_LOCKED, nothing on stdout', async () => {
       const { env } = await fakeBw([]);
-      const r = await spawnRunner(process.execPath, [cliPath, 'unlock'], { env: { ...env, BW_SESSION: '' } });
+      const r = await spawnRunner(process.execPath, [cliPath, 'unlock', '--no-store'], { env: { ...env, BW_SESSION: '' } });
       expect(r.code).toBe(4);
       expect(r.stdout.toString()).toBe('');
+    });
+
+    // macOS는 키체인, Windows는 DPAPI에 저장하므로 실제 저장소를 건드리지 않도록 Linux(XDG_RUNTIME_DIR 파일)에서만 돌린다.
+    test.runIf(process.platform === 'linux')('unlock in one terminal is used by another without BW_SESSION, until lock', async () => {
+      const { env } = await fakeBw([{ name: 'envsync:kys/app:@secrets', notes: 'TOKEN=abcdef\n' }]);
+      const runtime = await mkdtemp(path.join(tmpdir(), 'xdg-'));
+      const shared = { ...env, XDG_RUNTIME_DIR: runtime };
+      const un = await spawnRunner(process.execPath, [cliPath, 'unlock', '--shell', 'bash'], { env: shared });
+      expect(un.code).toBe(0);
+      expect(un.stderr).toContain('다른 터미널');
+      const stored = await readFile(path.join(runtime, 'envsync', 'bw-session'), 'utf8');
+      expect(stored).not.toContain('sess'); // base64 JSON
+
+      // 다른 창: BW_SESSION 없음, 또는 예전 토큰
+      for (const session of ['', 'stale']) {
+        const ls = await spawnRunner(process.execPath, [cliPath, 'secret', 'ls', 'app', '--json'], { env: { ...shared, BW_SESSION: session } });
+        expect(ls.code).toBe(0);
+        expect(JSON.parse(ls.stdout.toString())).toMatchObject({ ok: true, secrets: [{ keys: ['TOKEN'] }] });
+      }
+
+      // envsync run의 자식은 저장된 세션을 쓰지 않는다.
+      const child = await spawnRunner(
+        process.execPath,
+        [cliPath, 'run', '--', process.execPath, '-e', 'console.log(process.env.ENVSYNC_NO_STORED_SESSION)'],
+        { env: { ...shared, BW_SESSION: '' } },
+      );
+      expect(child.stdout.toString()).toBe('1\n');
+
+      const lk = await spawnRunner(process.execPath, [cliPath, 'lock'], { env: { ...shared, BW_SESSION: '' } });
+      expect(lk.code).toBe(0);
+      const after = await spawnRunner(process.execPath, [cliPath, 'secret', 'ls', 'app', '--json'], { env: { ...shared, BW_SESSION: '' } });
+      expect(after.code).toBe(4);
     });
 
     test('lock prints the unset line', async () => {

@@ -30,7 +30,7 @@ description: "envsync 사용·설치 스킬. .env나 YAML 비밀값 파일이 �
 
 ## 오류 처리
 
-- `VAULT_LOCKED`(exit 4) / `NOT_LOGGED_IN`(exit 3): 비밀번호나 토큰을 요청하지 말고 사용자에게 안내한다. "별도 터미널에서 `envsync pull`을 직접 실행해 비밀번호를 입력하세요", 또는 "`BW_SESSION`을 설정한 셸에서 Claude Code를 다시 시작하세요(PowerShell: `envsync unlock | Invoke-Expression`, bash/zsh: `eval "$(envsync unlock)"`)". `NOT_LOGGED_IN`이면 `bw login`이 먼저 필요하다. `bw unlock`·`envsync unlock`은 직접 실행하지 않는다.
+- `VAULT_LOCKED`(exit 4) / `NOT_LOGGED_IN`(exit 3): 비밀번호나 토큰을 요청하지 말고 사용자에게 안내한다. "다른 터미널에서 `envsync unlock`을 실행해 잠금을 푼 뒤 알려 주세요(Claude Code는 다시 시작하지 않아도 됩니다)". 사용자가 알려 주면 같은 명령을 다시 실행한다. `NOT_LOGGED_IN`이면 `bw login`이 먼저 필요하다. `bw unlock`·`envsync unlock`은 직접 실행하지 않는다.
 - `CONFLICT`(exit 5): 먼저 `pull`을 제안한다(`pull`에서 `PULL_SKIPPED`가 나올 수 있다). 사용자가 로컬이 맞다고 명시적으로 승인한 경우에만 `push --force --yes`를 쓴다.
 - `PULL_SKIPPED`(exit 6): 이제 이 PC에서 로컬을 고쳤거나 동기화 기록이 없는 파일에서만 난다(로컬을 안 고쳤으면 pull이 `--force` 없이 원격 변경을 받아온다). 결과 `files`에서 `status: "skipped"`인 파일의 다른 키 이름(`added`/`changed`/`removed`)을 보여주고, `pull --force`(기존 파일은 `<파일>.envsync-backup`으로 백업됨. 다른 내용의 백업이 이미 있으면 `<파일>.envsync-backup-<시각>`)를 할지 묻는다. 승인 후에만 실행한다.
 - `CONFIRMATION_REQUIRED`(exit 8): 아무것도 바뀌지 않았다. `files`의 키 이름을 사용자에게 보여주고 승인받은 뒤 `--yes`를 붙여 다시 실행한다.

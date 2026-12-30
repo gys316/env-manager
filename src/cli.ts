@@ -11,7 +11,7 @@ import { push } from './commands/push.js';
 import { prepareRun, spawnMasked } from './commands/run.js';
 import { secretImport, secretList, secretRemove, secretSet, type SecretDeps } from './commands/secret.js';
 import { status } from './commands/status.js';
-import { detectShell, lock, parseShell, unlock, usageLine, type Shell } from './commands/unlock.js';
+import { detectShell, exportLine, lock, parseShell, unlock, usageLine, type Shell } from './commands/unlock.js';
 import { createContext, type Deps, type FileResult } from './context.js';
 import { describeError, EnvsyncError, exitCodeFor } from './errors.js';
 import { MIN_MASK_LENGTH as MIN_MASK } from './mask.js';
@@ -19,6 +19,7 @@ import { resolveExecutable, spawnRunner } from './exec.js';
 import { createTerminalIo, type Io } from './io.js';
 import { SecretStore, type SecretSource } from './secrets.js';
 import { ensureUnlocked } from './session.js';
+import { NO_STORED_SESSION_ENV, parseTtl, sessionStore } from './session-store.js';
 import { SopsCli } from './sops.js';
 
 type Globals = { yes?: boolean; json?: boolean; force?: boolean };
@@ -42,11 +43,15 @@ function fileLine(r: FileResult): string {
 }
 
 /** json 모드에서는 stdout에 JSON 한 줄만, 사람이 읽는 글은 모두 stderr로 보낸다. */
-function makeDeps(io: Io): Deps {
+function makeDeps(io: Io, opts: { storedSession?: boolean } = {}): Deps {
+  // BW_SESSION이 없으면 envsync unlock이 저장한 세션을 쓴다. envsync run의 자식 프로세스는 쓰지 않는다.
+  const store = sessionStore(spawnRunner, process.platform, process.env);
+  const useStore = (opts.storedSession ?? true) && store && process.env[NO_STORED_SESSION_ENV] !== '1';
+  const load = useStore ? async () => (await store.read().catch(() => undefined))?.token : undefined;
   return {
     runner: spawnRunner,
     io,
-    vault: new BwCli(spawnRunner, resolveExecutable('bw'), process.env.BW_SESSION || undefined),
+    vault: new BwCli(spawnRunner, resolveExecutable('bw'), process.env.BW_SESSION || undefined, load),
     sops: new SopsCli(spawnRunner, resolveExecutable('sops')),
   };
 }
@@ -211,13 +216,13 @@ async function main(argv: string[]): Promise<void> {
       }
     });
 
-  /** unlock/lock: stdout에는 셸이 실행할 한 줄만 쓰고, 안내와 오류는 stderr로 보낸다. */
+  /** unlock/lock: stdout에는 셸이 실행할 한 줄만 쓰고, 안내와 오류는 stderr로 보낸다. 저장된 세션은 읽지 않는다. */
   const shellCommand = (name: 'unlock' | 'lock', o: { shell?: string }, fn: (deps: Deps, sh: Shell) => Promise<void>) => async () => {
     const io = createTerminalIo({ json: false });
     try {
       if (g().json) throw new EnvsyncError('USAGE', `${name}은 --json을 지원하지 않습니다.`);
       const sh = o.shell ? parseShell(o.shell) : detectShell(process.env, process.platform);
-      await fn(makeDeps(io), sh);
+      await fn(makeDeps(io, { storedSession: false }), sh);
       process.exitCode = 0;
     } catch (e) {
       const { code, message, hint, debug } = describeError(e, process.env.ENVSYNC_DEBUG === '1');
@@ -227,29 +232,50 @@ async function main(argv: string[]): Promise<void> {
       process.exitCode = exitCodeFor(code);
     }
   };
+  const until = (iso: string) => new Date(iso).toLocaleString();
 
   program
     .command('unlock')
-    .description('Bitwarden 잠금을 풀고 셸에 BW_SESSION을 설정하는 줄을 출력합니다. eval "$(envsync unlock)" 또는 envsync unlock | Invoke-Expression 로 씁니다.')
-    .option('--shell <shell>', '출력할 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
-    .action((o: { shell?: string }) =>
+    .description(
+      'Bitwarden 잠금을 풀고 세션을 OS 보안 저장소에 만료 시각과 함께 저장합니다. 그동안 이 PC의 다른 터미널(이미 실행 중인 Claude Code 포함)에서도 비밀번호를 묻지 않습니다. ' +
+        '출력을 셸이 실행하면(eval "$(envsync unlock)", envsync unlock | Invoke-Expression) 그 셸에 BW_SESSION도 설정합니다.',
+    )
+    .option('--ttl <기간>', '저장한 세션을 쓸 기간: 30m, 8h, 1d (기본 8h, 최대 7d)')
+    .option('--no-store', '세션을 저장하지 않고 이 셸에만 설정합니다(eval 방식에서만)')
+    .option('--shell <shell>', 'BW_SESSION 설정 줄의 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
+    .action((o: { shell?: string; ttl?: string; store: boolean }) =>
       shellCommand('unlock', o, async (deps, sh) => {
-        // 그냥 실행하면 토큰이 화면에 찍히고 셸에는 설정되지 않는다. 쓰는 법만 알려 준다.
-        if (process.stdout.isTTY) {
+        const ttlMs = o.ttl ? parseTtl(o.ttl) : undefined;
+        // stdout이 터미널이면 토큰을 화면에 찍지 않는다. 저장소에만 넣는다.
+        const printLine = !process.stdout.isTTY;
+        if (!printLine && o.shell) {
           throw new EnvsyncError('USAGE', '출력을 셸이 실행해야 BW_SESSION이 설정됩니다.', usageLine(sh, 'unlock'));
         }
-        process.stdout.write(`${await unlock(deps.vault, deps.io, sh)}\n`);
-        deps.io.info('Bitwarden 잠금을 풀었습니다. 이 셸에서는 envsync가 비밀번호를 묻지 않습니다. 끝나면 envsync lock');
+        const store = o.store ? sessionStore(deps.runner, process.platform, process.env) : null;
+        if (!printLine && !store) {
+          throw new EnvsyncError(
+            'USAGE',
+            o.store ? '이 PC에는 세션을 저장할 곳이 없습니다(Linux는 XDG_RUNTIME_DIR이 필요합니다).' : '--no-store는 출력을 셸이 실행할 때만 쓸 수 있습니다.',
+            `이 셸에만 설정하려면: ${usageLine(sh, 'unlock')}`,
+          );
+        }
+        const r = await unlock(deps.vault, deps.io, { store, ttlMs });
+        if (printLine) process.stdout.write(`${exportLine(sh, r.token)}\n`);
+        deps.io.info(
+          r.expiresAt
+            ? `Bitwarden 잠금을 풀었습니다. ${until(r.expiresAt)}까지 이 PC의 다른 터미널과 이미 실행 중인 프로그램에서도 envsync가 비밀번호를 묻지 않습니다. 끝나면 envsync lock`
+            : 'Bitwarden 잠금을 풀었습니다. 이 셸에서는 envsync가 비밀번호를 묻지 않습니다. 끝나면 envsync lock',
+        );
       })(),
     );
 
   program
     .command('lock')
-    .description('Bitwarden을 잠그고(세션 토큰 무효화) 셸에서 BW_SESSION을 지우는 줄을 출력합니다.')
+    .description('저장된 세션을 지우고 Bitwarden을 잠급니다(세션 토큰 무효화, 이 PC의 모든 터미널에 적용). 셸에서 BW_SESSION을 지우는 줄을 출력합니다.')
     .option('--shell <shell>', '출력할 셸 문법: bash|zsh|fish|pwsh|cmd (기본: 자동)')
     .action((o: { shell?: string }) =>
       shellCommand('lock', o, async (deps, sh) => {
-        const line = await lock(deps.vault, sh);
+        const line = await lock(deps.vault, sh, sessionStore(deps.runner, process.platform, process.env));
         if (process.stdout.isTTY) {
           deps.io.info(`Bitwarden을 잠갔습니다. 셸의 BW_SESSION 변수까지 지우려면: ${usageLine(sh, 'lock')}`);
         } else {
